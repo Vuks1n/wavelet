@@ -310,27 +310,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Playback ----
     /**
-     * Tries the Web API first (it can start any song in any list), and if that fails (rate limited, no
-     * device yet, free account limits) opens the item's page in the web player and presses play there.
+     * Three ways to start playback, best first:
+     * 1. the web player's own player service (any song inside any list, no Web API request),
+     * 2. the Web API (rate limited, but works when the page's services aren't reachable),
+     * 3. open the item's page in the web player and press play there.
+     * [context] is the list (or the song itself), [track] the song to start at inside it.
      */
-    private fun startPlayback(pageUri: String, trackId: String?, block: suspend () -> Unit) = viewModelScope.launch {
+    private fun startPlayback(context: String, track: Item?, webApi: suspend () -> Unit) = viewModelScope.launch {
+        val args = JSONObject().put("context", context)
+        if (track != null && track.uri != context) args.put("track", track.uri)
+        if (PlayerEngine.call("play", args)) return@launch
         try {
-            block()
+            webApi()
         } catch (e: Exception) {
             if (e is CancellationException && e !is TimeoutCancellationException) throw e
             Log.w(TAG, "Web API playback failed, using the web player page", e)
-            PlayerEngine.openAndPlay(pageUri, trackId)
+            PlayerEngine.openAndPlay(context, track?.id)
             showToast("Starting playback…", Icons.Rounded.PlayArrow)
         }
     }
 
     fun playTrack(t: Item) = startPlayback(t.uri, null) { SpotifyApi.play(null, listOf(t.uri), null) }
 
+    /** Songs that don't share a list (search results, a shelf): start the picked one. */
     fun playList(list: List<Item>, start: Item) = startPlayback(start.uri, null) {
         SpotifyApi.play(null, list.filter { it.kind == Kind.TRACK }.map { it.uri }, start.uri)
     }
 
-    fun playContext(ctx: Item, tracks: List<Item>, start: Item?) = startPlayback(ctx.uri, start?.id) {
+    fun playContext(ctx: Item, tracks: List<Item>, start: Item?) = startPlayback(ctx.uri, start) {
         when (ctx.kind) {
             Kind.PLAYLIST, Kind.ALBUM -> SpotifyApi.play(ctx.uri, null, start?.uri)
             Kind.ARTIST ->
@@ -344,7 +351,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun seek(sec: Int) {
-        viewModelScope.launch { soft(Unit) { SpotifyApi.seek(sec * 1000L) } }
+        viewModelScope.launch {
+            if (!PlayerEngine.call("seek", JSONObject().put("ms", sec * 1000L))) soft(Unit) { SpotifyApi.seek(sec * 1000L) }
+        }
     }
 
     fun toggleLike() {
@@ -354,7 +363,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         liked = on
         viewModelScope.launch {
             try {
-                SpotifyApi.setLiked(id, on)
+                if (!PlayerEngine.call("like", JSONObject().put("uri", "spotify:track:$id").put("on", on))) {
+                    SpotifyApi.setLiked(id, on)
+                }
                 showToast(if (on) "Added to Liked songs" else "Removed from Liked songs", Icons.Rounded.Favorite)
             } catch (e: CancellationException) {
                 throw e

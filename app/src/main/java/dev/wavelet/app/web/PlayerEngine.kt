@@ -129,6 +129,28 @@ object PlayerEngine {
         main.post { web?.evaluateJavascript("try{$code}catch(e){}", null) }
     }
 
+    private val callIds = java.util.concurrent.atomic.AtomicInteger(1)
+    private val calls = java.util.concurrent.ConcurrentHashMap<Int, kotlinx.coroutines.CompletableDeferred<Boolean>>()
+
+    /**
+     * Asks the web player's own services (player, library) to do something; see `__wv.call` in wavelet.js.
+     * Returns false if they aren't reachable or refused, so the caller can fall back.
+     */
+    suspend fun call(name: String, args: JSONObject, timeoutMs: Long = 8_000): Boolean {
+        val id = callIds.getAndIncrement()
+        val d = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        calls[id] = d
+        js("__wv.call($id, ${JSONObject.quote(name)}, $args)")
+        val ok = kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { d.await() } ?: false
+        calls.remove(id)
+        return ok
+    }
+
+    internal fun onCall(id: Int, ok: Boolean, value: String) {
+        if (!ok) Log.w(TAG, "page call $id failed: ${value.take(200)}")
+        calls.remove(id)?.complete(ok)
+    }
+
     fun toggle() = js("__wv.toggle()")
     fun play() = js("__wv.play()")
     fun pause() = js("__wv.pause()")
@@ -321,6 +343,11 @@ class JsBridge {
     @JavascriptInterface
     fun onLoggedOut() {
         PlayerEngine.events.tryEmit(EngineEvent.LoggedOut)
+    }
+
+    @JavascriptInterface
+    fun onCall(id: Int, ok: Boolean, value: String?) {
+        PlayerEngine.onCall(id, ok, value.orEmpty())
     }
 
     /** A pathfinder response the page fetched by itself. */

@@ -87,7 +87,7 @@ Key files:
 
 | File | What it does |
 |---|---|
-| `app/src/main/assets/wavelet.js` | Linux spoof; hooks `fetch`/XHR to capture the token, the Connect device id and every pathfinder call (operation name, hash, variables, headers; responses are copied to Kotlin); scans the web player's JS bundles for more operation hashes; `__wv.gql` (replay an operation), `__wv.go` (SPA navigation without stopping playback), `__wv.playPage`; polls now-playing state every 500 ms; mutes/skips audio ads; detects logged-out player |
+| `app/src/main/assets/wavelet.js` | Linux spoof; finds the web player's service registry (player, library, ad managers, GraphQL loader, history) and drives playback through it; hooks `fetch`/XHR to capture the token, the Connect device id and every pathfinder call (operation name, hash, variables, headers; responses are copied to Kotlin); scans the web player's JS bundles for more operation hashes; `__wv.gql` (replay an operation), `__wv.go` (SPA navigation without stopping playback), `__wv.playPage`; polls now-playing state every 500 ms; mutes/skips audio ads; detects logged-out player |
 | `web/PlayerEngine.kt` | Owns the single hidden WebView (process-lifetime, `MutableContextWrapper`), WebView settings, Widevine permission grant, request interception (backup token capture + ad blocking), renderer-crash recovery, `NowPlaying` state flow, `JsBridge` |
 | `web/AdBlock.kt` | Network half of the ad blocker: ad/tracker hosts and Spotify ad paths (`/ads/`, `/ad-logic/`, `/gabo-receiver-service/`) get an empty 204 |
 | `web/Pathfinder.kt` | **Main data source.** Talks to `api-partner.spotify.com/pathfinder` (the web player's private GraphQL API) through the page. `Gql` is a shape-agnostic extractor: it walks any JSON and pulls out songs/albums/artists/playlists by their `spotify:` URIs, so response layout changes don't break it |
@@ -102,6 +102,31 @@ Key files:
 | `ui/PhoneShell.kt` | Phone chrome: floating tab bar, search orb, mini player, now-playing sheet, overlays |
 | `ui/TvShell.kt` | TV chrome: glass side rail, bottom player bar. D-pad driven, `focusRing` everywhere |
 | `ui/Login.kt` | Phone login card, TV QR login screen, Spotify login WebView |
+
+### The web player's service registry (how playback is driven)
+
+The web player keeps its services (`PlayerAPI`, `LibraryAPI`, `AdManagers`, the GraphQL loader, the
+router history) in a registry it passes down through a React context. `wavelet.js` finds it by walking
+the React fiber tree from `#main` (`__reactContainer$...` key, first context value with `getRegistry()`),
+then resolves services by their Symbol description. With it:
+
+- **Play**: `PlayerAPI.play({uri: context}, {}, {skipTo: {uri: song}})` starts any song inside any
+  list. Kotlin: `PlayerEngine.call("play", ...)` → `__wv.call` → `JsBridge.onCall`.
+- **Controls**: pause/resume/skip/seek/shuffle/repeat through `PlayerAPI`.
+- **Now playing**: `PlayerAPI.getState()` on its `update` events (DOM polling is the fallback).
+- **Like**: `LibraryAPI.contains/add/remove`.
+- **Ads**: `AdManagers.audio` and its `inStreamApi` are disabled and their `enable` replaced, so the
+  page can't arm them again. Ads the server still queues are muted and skipped.
+- **Data**: `__wv.gql` uses the page's own GraphQL loader when it has the operation's hash.
+- **Navigation**: the page's own router history instead of a `pushState` hack.
+- The page is told it is always visible (`document.hidden` = false) so Chromium doesn't throttle it.
+
+Every one of these falls back to the older path (Web API, DOM clicks) if the registry isn't found, so a
+Spotify update that breaks it degrades the app instead of breaking it. Service names to check in
+`chrome://inspect` if it stops working: `PlayerAPI`, `LibraryAPI`, `AdManagers`.
+
+These techniques were learned by reading Myspoti (github.com/kota-zo/myspoti, GPL-3.0). Wavelet's code
+is written from scratch: don't paste code from Myspoti into this repo.
 
 ### Where screen data comes from (and why)
 
