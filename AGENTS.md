@@ -15,8 +15,7 @@ It is for personal sideloading only. It is not on the Play Store and is not affi
 
 ## Status
 
-- Every push is built by GitHub Actions (`.github/workflows/build.yml`). The debug APK of a run is
-  under Actions > the run > Artifacts. A red run means the build is broken: fix that first.
+- The owner builds the APK in a GitHub Codespace (below). Don't add CI that builds on push.
 - `assets/wavelet.js` was tested against the live Spotify web player in a desktop browser (see
   "Testing wavelet.js"). The Android side (WebView host, login page, audio) has only been tested by
   the owner on their phone. If something doesn't work there, ask for Settings > Player > Copy details.

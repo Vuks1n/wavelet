@@ -28,10 +28,6 @@ bash scripts/setup-android.sh
 
 The APK ends up in `app/build/outputs/apk/debug/app-debug.apk`. Install it on your phone or TV.
 
-Every push is also built on GitHub: Actions > latest run > Artifacts > `wavelet-debug-apk`.
-(An APK from there is signed with a different debug key than one built in your Codespace, so
-uninstall the old app before installing it.)
-
 ## If something doesn't play
 
 Settings > Player shows what the hidden Spotify player is doing. Tap the first row to test it, and
