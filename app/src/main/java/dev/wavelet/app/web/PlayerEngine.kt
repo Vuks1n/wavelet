@@ -564,7 +564,9 @@ object PlayerEngine {
 
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
             if (!request.isForMainFrame) return
-            fail("${request.url.host} answered with an error (HTTP ${response.statusCode}).")
+            // A login or challenge page can answer with an error code and still be usable: only note it there.
+            val what = "${request.url.host} answered with an error (HTTP ${response.statusCode})."
+            if (hostOf(request.url.toString()) == PLAYER_HOST) fail(what) else log(what)
         }
 
         @SuppressLint("WebViewClientOnReceivedSslError")

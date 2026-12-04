@@ -144,6 +144,8 @@
       library: get('LibraryAPI'),
       token: get('TokenProvider'),
       transfer: get('ConnectTransferAPI'),
+      devices: get('ConnectDevicesAPI'),
+      sdk: get('PlayerSDK'),
       likedUri: get('LibraryLikedSongsUri'),
       gql: safe(function () { return platform.getGraphQLLoader(); }),
       history: safe(function () { return platform.getHistory(); })
@@ -361,6 +363,34 @@
     }]).then(function () { return { ok: true, error: '' }; }, bad);
   }
 
+  /**
+   * Where Spotify thinks this account is playing. A web player is one "device" among the user's
+   * phones, computers and speakers, and a play command goes to whichever device is active.
+   * Answers {local: is this page a device, disabled: the page may not play (no DRM...),
+   * elsewhere: name of another device that is the active one, or ''}.
+   */
+  function deviceInfo() {
+    var none = { local: null, disabled: null, elsewhere: '' };
+    if (!svc || !svc.devices || typeof svc.devices.getDevices !== 'function') return Promise.resolve(none);
+    return Promise.resolve().then(function () { return svc.devices.getDevices(); }).then(function (all) {
+      var out = { local: false, disabled: null, elsewhere: '' };
+      list(all).forEach(function (d) {
+        if (!d) return;
+        if (d.isLocal) { out.local = true; out.disabled = !!d.isDisabled; }
+        else if (d.isActive) out.elsewhere = String(d.name || 'another device').slice(0, 40);
+      });
+      out.enabled = safe(function () { return svc.sdk.harmony._localPlayerEnabled; });
+      return out;
+    }).catch(function () { return none; });
+  }
+
+  function pullHere() {
+    if (!svc.transfer || typeof svc.transfer.pullToLocalDevice !== 'function') return Promise.resolve();
+    return Promise.resolve().then(function () { return svc.transfer.pullToLocalDevice({}); }).catch(function (e) {
+      log('could not move playback to this device: ' + errText(e));
+    });
+  }
+
   /** Waits until the player really plays (state says playing and the audio clock moves). */
   function started(ms) {
     var t0 = Date.now(), lastTime = -1, moved = false;
@@ -374,10 +404,10 @@
         lastTime = clock;
         if (playing && moved) { resolve({ started: true }); return; }
         if (Date.now() - t0 > ms) {
-          drmProbe().then(function (drm) {
+          Promise.all([drmProbe(), deviceInfo()]).then(function (r) {
             resolve({
               started: false, playing: playing, buffering: !!(st && st.isBuffering), ad: isAdItem(st && st.item),
-              media: allMedia().length, drm: drm
+              media: allMedia().length, drm: r[0], device: r[1]
             });
           });
           return;
@@ -390,11 +420,11 @@
   var api = {
     status: function () {
       var st = safe(function () { return svc.player.getState(); });
-      return drmProbe().then(function (drm) {
+      return Promise.all([drmProbe(), deviceInfo()]).then(function (r) {
         return {
           anonymous: anonymous, version: svc.platform.version, build: buildId(), path: location.pathname,
           operations: Object.keys(ops).length, track: (st && st.item && st.item.name) || '',
-          paused: st ? !!st.isPaused : null, media: allMedia().length, drm: drm
+          paused: st ? !!st.isPaused : null, media: allMedia().length, drm: r[0], device: r[1]
         };
       });
     },
@@ -516,11 +546,18 @@
         if (!isAdItem(st && st.item) || left <= 0) return Promise.resolve();
         return wait(500).then(function () { return adGone(left - 500); });
       };
-      return adGone(12000).then(function () { return attempt(0); }).catch(function (e) {
+      // If the account is playing on another device (a phone, a computer), a play command would go
+      // there and this phone would stay silent: move playback here first.
+      var here = function () {
+        return deviceInfo().then(function (d) {
+          if (!d.elsewhere) return null;
+          log('Spotify is active on "' + d.elsewhere + '": moving playback to this device');
+          return pullHere().then(function () { return wait(1000); });
+        });
+      };
+      return adGone(12000).then(here).then(function () { return attempt(0); }).catch(function (e) {
         log('play refused (' + errText(e) + '): taking playback to this device and asking again');
-        var pull = svc.transfer && typeof svc.transfer.pullToLocalDevice === 'function'
-          ? Promise.resolve(svc.transfer.pullToLocalDevice({})).catch(function () {}) : Promise.resolve();
-        return pull.then(function () { return wait(1200); }).then(once);
+        return pullHere().then(function () { return wait(1200); }).then(once);
       }).then(function () { return started(10000); });
     },
 

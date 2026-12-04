@@ -310,11 +310,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun whyNotPlaying(r: JSONObject): String {
         val drm = r.optJSONObject("drm")
+        val device = r.optJSONObject("device")
         return when {
             drm != null && !drm.optBoolean("ok", true) ->
                 "This device can't play Spotify's protected audio (${drm.optString("error").take(80)}). " +
                     "Update Android System WebView in the Play Store."
             r.optBoolean("ad") -> "Spotify is playing an ad first. Your music starts right after."
+            device != null && device.optBoolean("disabled") ->
+                "Spotify's player switched itself off on this device, so nothing can play. See Settings › Player."
+            device != null && device.optString("elsewhere").isNotEmpty() ->
+                "Spotify is still playing on ${device.optString("elsewhere")}. Tap play again to move it here."
             r.optBoolean("playing") -> "Spotify accepted it, but no sound has started yet. Check your connection."
             else -> "Spotify didn't start playing. See Settings › Player for details."
         }
@@ -368,6 +373,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 when {
                     o.optBoolean("anonymous") -> "Spotify's page isn't logged in."
                     drm != null && !drm.optBoolean("ok", true) -> "Protected audio doesn't work here: ${drm.optString("error").take(100)}"
+                    o.optJSONObject("device")?.optBoolean("disabled") == true -> "Spotify's player switched itself off on this device."
                     else -> "Working. Spotify web player ${o.optString("version")}, ${o.optInt("operations")} operations known."
                 }
             } catch (e: PlayerException) {
