@@ -6,6 +6,7 @@ import android.app.Application
 import android.content.Context
 import android.content.MutableContextWrapper
 import android.graphics.Bitmap
+import android.media.MediaDrm
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
@@ -44,6 +45,7 @@ import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -246,6 +248,7 @@ object PlayerEngine {
             appendLine("Wavelet ${BuildConfig.VERSION_NAME}")
             appendLine("Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}")
             appendLine("WebView $webViewVersion")
+            appendLine(widevine())
             appendLine("Player: ${s.phase}${s.error?.let { " ($it)" } ?: ""}")
             appendLine("Page: ${s.url.substringBefore('?')} ${s.progress}%")
             appendLine("Spotify web player: ${s.spotify.ifEmpty { "?" }}, logged in there: ${s.anonymous?.let { !it } ?: "?"}")
@@ -254,6 +257,16 @@ object PlayerEngine {
             appendLine("--- log ---")
             lines.forEach { appendLine(it) }
         }
+    }
+
+    /** The device's DRM for protected audio. Spotify plays nothing without it. Only read for the report. */
+    private fun widevine(): String = try {
+        val drm = MediaDrm(UUID.fromString("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"))
+        val text = "Widevine ${drm.getPropertyString(MediaDrm.PROPERTY_VERSION)}, security level ${drm.getPropertyString("securityLevel")}"
+        if (Build.VERSION.SDK_INT >= 28) drm.close() else @Suppress("DEPRECATION") drm.release()
+        text
+    } catch (e: Exception) {
+        "Widevine: not available (${e.javaClass.simpleName})"
     }
 
     // ---- The WebView ----

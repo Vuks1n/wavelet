@@ -440,7 +440,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val m = ToastMsg(text, icon)
         toast = m
         viewModelScope.launch {
-            delay(if (text.length > 60) 4200 else 2600)
+            delay(if (text.length > 110) 7000 else if (text.length > 60) 4200 else 2600)
             if (toast?.id == m.id) toast = null
         }
     }
