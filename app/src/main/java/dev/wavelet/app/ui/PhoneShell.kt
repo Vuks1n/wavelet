@@ -133,7 +133,7 @@ fun PhoneShell(vm: MainViewModel) {
                 val onSearch = vm.tab == Tab.SEARCH
                 val c = LocalColors.current
                 Box(
-                    Modifier.size(66.dp).glass(CircleShape, if (onSearch) 1.8f else 1.2f).clickable { vm.selectTab(Tab.SEARCH) },
+                    Modifier.size(66.dp).glass(CircleShape, if (onSearch) 1.8f else 1.2f, floating = true).clickable { vm.selectTab(Tab.SEARCH) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(Icons.Rounded.Search, "Search", tint = if (onSearch) c.accent else Color.White, modifier = Modifier.size(26.dp))
@@ -161,12 +161,13 @@ private fun TabBar(vm: MainViewModel) {
     val w = 84.dp
     val x by animateDpAsState(w * max(idx, 0), spring(dampingRatio = 0.62f, stiffness = 380f), label = "tabIndicator")
     val shape = RoundedCornerShape(50)
-    Box(Modifier.glass(shape, 1.2f).padding(4.dp)) {
+    Box(Modifier.glass(shape, 1.2f, floating = true).padding(4.dp)) {
         if (idx >= 0) {
+            // The selected tab sits in a brighter glass "lens" tinted with the accent color.
             Box(
-                Modifier.offset(x = x).size(w, 58.dp).clip(shape)
-                    .background(Color.White.copy(alpha = 0.16f))
-                    .border(0.5.dp, Color.White.copy(alpha = 0.3f), shape),
+                Modifier.offset(x = x).size(w, 58.dp)
+                    .glass(shape, 1.6f)
+                    .background(c.accent.copy(alpha = 0.18f)),
             )
         }
         Row {
@@ -190,7 +191,7 @@ private fun TabBar(vm: MainViewModel) {
 private fun MiniPlayer(vm: MainViewModel, now: NowPlaying) {
     val c = LocalColors.current
     val shape = RoundedCornerShape(50)
-    Box(Modifier.fillMaxWidth().height(62.dp).glass(shape, 1.3f).clickable { vm.showNow = true }) {
+    Box(Modifier.fillMaxWidth().height(62.dp).glass(shape, 1.3f, floating = true).clickable { vm.showNow = true }) {
         Row(Modifier.fillMaxSize().padding(start = 7.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             SpinningArt(now.art, Modifier.size(48.dp), now.playing)
             Spacer(Modifier.width(10.dp))

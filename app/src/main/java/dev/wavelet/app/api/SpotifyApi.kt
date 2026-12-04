@@ -13,16 +13,20 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-class ApiException(val code: Int, message: String) : Exception(message)
+/** [retryAfter] is in seconds, set for 429 (rate limited). */
+class ApiException(val code: Int, message: String, val retryAfter: Long = 0) : Exception(message)
 
 /**
- * Spotify Web API calls made with the hidden web player's own access token (captured by the
- * JS bridge), so no developer app or client id is needed. The token refreshes itself as the
- * web player refreshes it.
+ * Public Web API (api.spotify.com/v1) calls made with the hidden web player's own access token.
+ *
+ * Spotify rate-limits this API hard for the web player's token, so it is only a fallback for screens
+ * ([dev.wavelet.app.web.Pathfinder] is the main data source) and is used for single user actions
+ * (start playback, seek, like). After a 429 every call fails fast until Retry-After has passed:
+ * retrying sooner only extends the block.
  */
 object SpotifyApi {
     private const val BASE = "https://api.spotify.com/v1"
-    private var me: Me? = null
+    @Volatile private var coolUntil = 0L
 
     private suspend fun token(): String = withTimeout(45_000) { PlayerEngine.token.filterNotNull().first() }
 
@@ -52,16 +56,24 @@ object SpotifyApi {
         }
     }
 
+    /** Seconds until the API can be used again, 0 if it isn't rate limited right now. */
+    fun coolingDown(): Long = ((coolUntil - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
+
     suspend fun call(method: String, path: String, body: JSONObject? = null): String? {
         var attempt = 0
         while (true) {
+            coolingDown().let { if (it > 0) throw ApiException(429, "Rate limited", it) }
             val t = token()
             val r = withContext(Dispatchers.IO) { raw(method, path, t, body) }
             when {
                 r.code in 200..299 -> return r.text
                 // Token expired: the web player refreshes it on its own and the bridge picks it up.
-                r.code == 401 && attempt < 2 -> { attempt++; delay(2500) }
-                r.code == 429 && attempt < 2 -> { attempt++; delay((r.retryAfter ?: 2).coerceAtMost(10) * 1000) }
+                r.code == 401 && attempt < 1 -> { attempt++; delay(2500) }
+                r.code == 429 -> {
+                    val wait = (r.retryAfter ?: 30).coerceAtLeast(5)
+                    coolUntil = System.currentTimeMillis() + wait * 1000
+                    throw ApiException(429, "Rate limited", wait)
+                }
                 r.code >= 500 && attempt < 1 -> { attempt++; delay(1000) }
                 else -> throw ApiException(r.code, errorText(r))
             }
@@ -117,33 +129,11 @@ object SpotifyApi {
         return Item(o.s("id"), o.s("uri"), Kind.PLAYLIST, o.s("name"), if (owner.isEmpty()) "Playlist" else "Playlist · $owner", o.image())
     }
 
-    // ---------- Library and discovery ----------
-    suspend fun me(): Me {
-        me?.let { return it }
-        val o = get("/me")
-        return Me(o.s("id"), o.s("display_name").ifEmpty { o.s("id") }).also { me = it }
-    }
-
-    fun forget() {
-        me = null
-    }
-
+    // ---------- Fallbacks for screens (used only when pathfinder fails) ----------
     suspend fun playlists(): List<Item> = get("/me/playlists?limit=50").objects("items").mapNotNull { playlist(it) }
 
     suspend fun recent(): List<Item> =
         get("/me/player/recently-played?limit=30").objects("items").mapNotNull { track(it.optJSONObject("track")) }.distinctBy { it.id }
-
-    suspend fun topArtists(): List<Item> = get("/me/top/artists?limit=12&time_range=short_term").objects("items").mapNotNull { artist(it) }
-
-    suspend fun topTracks(): List<Item> = get("/me/top/tracks?limit=20&time_range=short_term").objects("items").mapNotNull { track(it) }
-
-    suspend fun newReleases(): List<Item> =
-        get("/browse/new-releases?limit=20").optJSONObject("albums")?.objects("items")?.mapNotNull { album(it) }.orEmpty()
-
-    suspend fun categories(): List<Category> =
-        get("/browse/categories?limit=24").optJSONObject("categories")?.objects("items")?.map {
-            Category(it.s("id"), it.s("name"), it.optJSONArray("icons")?.optJSONObject(0)?.s("url"))
-        }.orEmpty()
 
     suspend fun savedAlbums(): List<Item> = get("/me/albums?limit=50").objects("items").mapNotNull { album(it.optJSONObject("album")) }
 

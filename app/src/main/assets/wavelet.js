@@ -93,17 +93,95 @@
     });
   }
 
+  // ---------- Pathfinder: the web player's own GraphQL API ----------
+  // Wavelet loads its screens from the same API the web player uses (api-partner.spotify.com/pathfinder),
+  // not the public Web API, which rate-limits the web player's token hard. Three ways to get data:
+  //  1. tee: copy responses the page fetches by itself (it loads Home and Your Library on start) to Kotlin
+  //  2. gql: replay an operation with the page's own headers, hash and variables
+  //  3. go: navigate the page (SPA, playback continues) so it fetches the data itself, then tee
+  var gqlHash = {};      // operationName -> persisted query sha256
+  var gqlVars = {};      // operationName -> variables the page last used (template for replays)
+  var gqlHeaders = null; // headers the page sends to pathfinder (authorization, client-token, app-platform...)
+  var gqlUrl = 'https://api-partner.spotify.com/pathfinder/v2/query';
+
+  function headerObj(h) {
+    var out = {};
+    if (!h) return out;
+    try {
+      if (typeof h.forEach === 'function' && !Array.isArray(h)) h.forEach(function (v, k) { out[String(k).toLowerCase()] = v; });
+      else if (Array.isArray(h)) h.forEach(function (p) { out[String(p[0]).toLowerCase()] = p[1]; });
+      else for (var k in h) out[k.toLowerCase()] = h[k];
+    } catch (e) {}
+    return out;
+  }
+
+  function parseGql(url, init, input) {
+    if (String(url).indexOf('/pathfinder/') < 0) return null;
+    var op = null, vars = null, hash = null;
+    var body = init && init.body;
+    if (typeof body === 'string' && body.charAt(0) === '{') {
+      var j = JSON.parse(body);
+      op = j.operationName; vars = j.variables;
+      hash = j.extensions && j.extensions.persistedQuery && j.extensions.persistedQuery.sha256Hash;
+    } else {
+      var u = new URL(url, location.href);
+      op = u.searchParams.get('operationName');
+      var v = u.searchParams.get('variables'), x = u.searchParams.get('extensions');
+      vars = v ? JSON.parse(v) : null;
+      var ex = x ? JSON.parse(x) : null;
+      hash = ex && ex.persistedQuery && ex.persistedQuery.sha256Hash;
+    }
+    if (!op) return null;
+    if (hash) gqlHash[op] = hash;
+    if (vars) gqlVars[op] = vars;
+    gqlUrl = String(url).split('?')[0];
+    var h = headerObj(init && init.headers);
+    if (!h.authorization && input && typeof input !== 'string') h = headerObj(input.headers);
+    if (h.authorization) gqlHeaders = h;
+    return { op: op, vars: vars || {} };
+  }
+
+  // Find persisted-query hashes in the web player's JS bundles, so we can run operations the page
+  // hasn't run yet. Bundles define them like ("searchDesktop","query","<64 hex>").
+  var scanned = {};
+  function scanBundles() {
+    var urls = [];
+    safe(function () {
+      performance.getEntriesByType('resource').forEach(function (e) { if (/\.js(\?|$)/.test(e.name)) urls.push(e.name); });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('script[src]'), function (s) { urls.push(s.src); });
+    urls.forEach(function (u) {
+      if (scanned[u] || !/spotifycdn\.com|spotify\.com|scdn\.co/.test(u)) return;
+      scanned[u] = true;
+      origFetch.call(window, u).then(function (r) { return r.text(); }).then(function (t) {
+        var re = /"([A-Za-z][A-Za-z0-9_]*)","(?:query|mutation)","([0-9a-f]{64})"/g, m;
+        while ((m = re.exec(t))) if (!gqlHash[m[1]]) gqlHash[m[1]] = m[2];
+      }).catch(function () {});
+    });
+  }
+
   var origFetch = window.fetch;
   if (origFetch) {
     window.fetch = function (input, init) {
+      var g = null;
       try {
         var url = typeof input === 'string' ? input : (input && input.url) || '';
         var auth = header(init && init.headers, 'authorization');
         if (!auth && input && typeof input !== 'string') auth = header(input.headers, 'authorization');
         seeAuth(auth);
         seeDevice(url, init && init.body);
+        g = parseGql(url, init, input);
       } catch (e) {}
-      return origFetch.apply(window, arguments);
+      var p = origFetch.apply(window, arguments);
+      if (g) {
+        p.then(function (r) {
+          if (!r || r.status !== 200) return;
+          r.clone().text().then(function (t) {
+            safe(function () { B.onGql(g.op, JSON.stringify(g.vars), t); });
+          }).catch(function () {});
+        }).catch(function () {});
+      }
+      return p;
     };
   }
   var origSetHeader = XMLHttpRequest.prototype.setRequestHeader;
@@ -168,16 +246,75 @@
     prev: function () { click('control-button-skip-back'); },
     shuffle: function () { click('control-button-shuffle'); },
     repeat: function () { click('control-button-repeat'); },
-    // Fallback when the Web API can't start playback: we navigated to the item's page, press its big play button.
-    playPage: function () {
+    likeButton: function () {
+      return q('[data-testid="now-playing-widget"] [data-testid="add-button"]') ||
+        q('[data-testid="now-playing-widget"] button[aria-checked]');
+    },
+    // Run a pathfinder operation with the page's own credentials. Result goes to B.onGqlResult(id, status, body).
+    // status 0 means we don't know this operation yet (Kotlin then uses go() instead).
+    gql: function (id, op, overrides) {
+      var hash = gqlHash[op];
+      if (!hash || !gqlHeaders) { safe(function () { B.onGqlResult(id, 0, ''); }); return; }
+      var vars = Object.assign({}, gqlVars[op] || {}, overrides || {});
+      var h = Object.assign({}, gqlHeaders);
+      if (lastToken) h.authorization = 'Bearer ' + lastToken;
+      delete h['content-length'];
+      var ext = { persistedQuery: { version: 1, sha256Hash: hash } };
+      var req;
+      if (/\/v1\/query$/.test(gqlUrl)) {
+        req = origFetch.call(window, gqlUrl + '?operationName=' + encodeURIComponent(op) +
+          '&variables=' + encodeURIComponent(JSON.stringify(vars)) +
+          '&extensions=' + encodeURIComponent(JSON.stringify(ext)), { method: 'GET', headers: h });
+      } else {
+        h['content-type'] = 'application/json;charset=UTF-8';
+        req = origFetch.call(window, gqlUrl, {
+          method: 'POST', headers: h,
+          body: JSON.stringify({ variables: vars, operationName: op, extensions: ext })
+        });
+      }
+      req.then(function (r) {
+        return r.text().then(function (t) { safe(function () { B.onGqlResult(id, r.status, t); }); });
+      }).catch(function (e) { safe(function () { B.onGqlResult(id, -1, String(e)); }); });
+    },
+    // Move the web player to another page without reloading it, so playback keeps going.
+    go: function (path) {
+      if (location.pathname === path) return;
+      try {
+        var idx = (history.state && typeof history.state.idx === 'number') ? history.state.idx + 1 : 1;
+        history.pushState({ idx: idx, key: 'wv' + Date.now(), usr: null }, '', path);
+        window.dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+      } catch (e) { location.href = path; }
+      setTimeout(scanBundles, 2500);
+    },
+    // Fallback when the Web API can't start playback: open the item's page, then press play there.
+    // With a track id, play that row of the list; otherwise the page's big play button.
+    playPage: function (path, trackId) {
+      var old = q('main [data-testid="play-button"]');
+      if (path) wv.go(path);
       var n = 0;
       var t = setInterval(function () {
         n++;
+        if (n > 50) { clearInterval(t); return; }
+        if (path && location.pathname !== path) return;
+        if (trackId) {
+          var a = q('main [data-testid="tracklist-row"] a[href*="/track/' + trackId + '"]');
+          var row = a && a.closest('[data-testid="tracklist-row"]');
+          if (row) {
+            clearInterval(t);
+            var btn = row.querySelector('button');
+            if (btn) btn.click();
+            else row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+            return;
+          }
+          if (n < 25) return; // give the list time to render before falling back to the big button
+        }
         var b = q('[data-testid="action-bar-row"] [data-testid="play-button"]') || q('main [data-testid="play-button"]');
-        if (b) { clearInterval(t); b.click(); } else if (n > 40) clearInterval(t);
+        if (b && (b !== old || n > 12)) { clearInterval(t); b.click(); }
       }, 400);
     }
   };
+  setTimeout(scanBundles, 6000);
+  setTimeout(scanBundles, 20000);
 
   var adActive = false, mutedByUs = false, last = '';
 
@@ -221,6 +358,8 @@
     if (dur < 0 && media && isFinite(media.duration)) dur = media.duration || 0;
     var sh = q('[data-testid="control-button-shuffle"]');
     var rp = q('[data-testid="control-button-repeat"]');
+    var lk = wv.likeButton();
+    var lkState = lk ? lk.getAttribute('aria-checked') : null;
 
     var state = {
       title: (md && md.title) || txt('[data-testid="context-item-info-title"]'),
@@ -232,6 +371,7 @@
       pos: Math.max(0, Math.round(pos)),
       dur: Math.max(0, Math.round(dur)),
       ad: ad,
+      liked: lkState === 'true' ? 1 : (lkState === 'false' ? 0 : -1),
       shuffle: !!sh && sh.getAttribute('aria-checked') === 'true',
       repeat: !!rp && (rp.getAttribute('aria-checked') === 'true' || rp.getAttribute('aria-checked') === 'mixed')
     };

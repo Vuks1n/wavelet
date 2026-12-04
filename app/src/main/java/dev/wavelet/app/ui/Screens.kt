@@ -70,6 +70,7 @@ import dev.wavelet.app.Prefs
 import dev.wavelet.app.Session
 import dev.wavelet.app.api.Item
 import dev.wavelet.app.api.Kind
+import dev.wavelet.app.api.Shelf
 import dev.wavelet.app.ui.MainViewModel.Tab
 import dev.wavelet.app.web.NowPlaying
 import dev.wavelet.app.web.PlayerEngine
@@ -79,35 +80,34 @@ import dev.wavelet.app.web.PlayerEngine
 @Composable
 fun HomeScreen(vm: MainViewModel, pad: PaddingValues) {
     val s by vm.home.collectAsState()
+    val lib by vm.library.collectAsState()
     val now by PlayerEngine.state.collectAsState()
     val d = LocalDims.current
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad) {
         item {
-            ScreenTitle(greeting(s.data?.name)) {
+            ScreenTitle(s.data?.greeting ?: greeting(null)) {
                 if (!d.tv) GlassButton(Icons.Rounded.Settings, "Settings") { vm.showSettings = true }
             }
         }
         if (d.tv) item { TvHero(vm, now) }
         sectionState(s, { vm.loadHome() }) { data ->
             item {
-                val tiles = listOf(MainViewModel.LIKED) + data.playlists
+                val quick = data.quick.ifEmpty { lib.data?.playlists.orEmpty() }
+                val tiles = (listOf(MainViewModel.LIKED) + quick).distinctBy { it.uri }
                 QuickGrid(tiles.take(if (d.tv) 8 else 6), if (d.tv) 4 else 2) { vm.open(it) }
             }
-            if (data.recent.isNotEmpty()) {
-                item { SectionTitle("Recently played") }
-                item { CardRow(data.recent) { vm.playList(data.recent, it) } }
-            }
-            if (data.artists.isNotEmpty()) {
-                item { SectionTitle("Your top artists") }
-                item { CardRow(data.artists) { vm.open(it) } }
-            }
-            if (data.playlists.size > 5) {
-                item { SectionTitle("Your playlists") }
-                item { CardRow(data.playlists) { vm.open(it) } }
-            }
-            if (data.top.isNotEmpty()) {
-                item { SectionTitle("On repeat") }
-                items(data.top.take(8)) { t -> ItemRow(t, active = t.id == now.trackId, onClick = { vm.playList(data.top, t) }) }
+            shelves(vm, data.shelves)
+        }
+    }
+}
+
+/** Spotify-style shelves: a title and a row of cards. Songs play in the order of the row. */
+fun androidx.compose.foundation.lazy.LazyListScope.shelves(vm: MainViewModel, list: List<Shelf>) {
+    list.forEach { shelf ->
+        item { SectionTitle(shelf.title) }
+        item {
+            CardRow(shelf.items) { picked ->
+                if (picked.kind == Kind.TRACK) vm.playList(shelf.items, picked) else vm.open(picked)
             }
         }
     }
@@ -171,20 +171,13 @@ fun DiscoverScreen(vm: MainViewModel, pad: PaddingValues) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad) {
         item { ScreenTitle("Discover") }
         sectionState(s, { vm.loadDiscover() }) { data ->
-            val hero = data.releases.firstOrNull()
-            if (hero != null) item { Hero(hero, "New release") { vm.open(hero) } }
-            if (data.because.isNotEmpty()) {
-                item { SectionTitle("Because you like ${data.becauseArtist}") }
-                item { CardRow(data.because) { vm.playList(data.because, it) } }
-            }
-            if (data.releases.size > 1) {
-                item { SectionTitle("New releases") }
-                item { CardRow(data.releases.drop(1)) { vm.open(it) } }
-            }
+            val hero = data.shelves.firstOrNull()?.items?.firstOrNull { it.kind != Kind.TRACK }
+            if (hero != null) item { Hero(hero, data.shelves.first().title) { vm.open(hero) } }
             if (data.categories.isNotEmpty()) {
                 item { SectionTitle("Moods and genres") }
-                item { MoodGrid(data.categories, if (d.tv) 4 else 2) { vm.searchFor(it.name) } }
+                item { MoodGrid(data.categories.take(if (d.tv) 12 else 8), if (d.tv) 4 else 2) { vm.searchFor(it.name) } }
             }
+            shelves(vm, data.shelves)
         }
     }
 }

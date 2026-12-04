@@ -28,11 +28,14 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
@@ -40,10 +43,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.ColorUtils
 import androidx.palette.graphics.Palette
 import dev.wavelet.app.loadBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.max
 
 /** Accent plus the three background blob colors. With dynamic color on, these come from the album art. */
@@ -120,33 +125,71 @@ fun rememberAppColors(art: String, enabled: Boolean): AppColors {
 }
 
 private fun fromPalette(p: Palette): AppColors {
-    val main = p.vibrantSwatch ?: p.dominantSwatch ?: return DefaultColors
-    val dark = p.darkVibrantSwatch ?: p.darkMutedSwatch ?: main
-    val light = p.lightVibrantSwatch ?: p.lightMutedSwatch ?: main
+    // Grey or washed-out covers would turn the whole app grey: keep the default colors then.
+    val swatches = listOfNotNull(p.vibrantSwatch, p.lightVibrantSwatch, p.darkVibrantSwatch, p.mutedSwatch, p.dominantSwatch)
+    val colorful = swatches.filter { it.hsl[1] > 0.18f && it.hsl[2] in 0.12f..0.9f }.sortedByDescending { it.population * it.hsl[1] }
+    val main = colorful.firstOrNull() ?: return DefaultColors
+    val second = colorful.firstOrNull { hueGap(it.hsl[0], main.hsl[0]) > 25f } ?: main
+    val third = colorful.firstOrNull { it !== main && it !== second } ?: second
     return AppColors(
-        accent = lerp(Color(light.rgb), Color.White, 0.35f),
-        b1 = Color(main.rgb),
-        b2 = Color(dark.rgb),
-        b3 = Color(light.rgb),
+        accent = tone(main.hsl, sat = 0.9f, light = 0.78f),
+        b1 = tone(main.hsl, sat = 0.75f, light = 0.45f),
+        b2 = tone(second.hsl, sat = 0.7f, light = 0.38f, hueShift = if (second === main) 28f else 0f),
+        b3 = tone(third.hsl, sat = 0.7f, light = 0.42f, hueShift = if (third === second) -32f else 0f),
     )
 }
 
+private fun hueGap(a: Float, b: Float): Float {
+    val d = abs(a - b) % 360f
+    return if (d > 180f) 360f - d else d
+}
+
+/** Same hue as the cover, but saturated and bright enough to glow behind the glass. */
+private fun tone(hsl: FloatArray, sat: Float, light: Float, hueShift: Float = 0f): Color {
+    val h = ((hsl[0] + hueShift) % 360f + 360f) % 360f
+    return Color(ColorUtils.HSLToColor(floatArrayOf(h, max(hsl[1], sat), light)))
+}
+
 /**
- * "Liquid glass" surface: translucent white wash with a bright top rim, over the blurred color
- * blobs. Real backdrop blur isn't available on Android 6-11, so the blobs are pre-softened instead.
+ * "Liquid glass" surface, drawn in layers:
+ * a smoky tint so text stays readable, a soft white wash, a specular sheen from the top-left,
+ * and a rim that is bright at the top-left edge and catches light again at the bottom-right.
+ * Real backdrop blur isn't available on Android 6-11, so the background blobs are pre-softened instead.
+ * [floating] is for bars that sit over scrolling content (tab bar, mini player): more opaque so
+ * covers scrolling underneath don't turn into noise.
  */
-fun Modifier.glass(shape: Shape, strength: Float = 1f): Modifier = this
+fun Modifier.glass(shape: Shape, strength: Float = 1f, floating: Boolean = false): Modifier = this
     .clip(shape)
-    .background(
-        Brush.linearGradient(
-            listOf(
-                Color.White.copy(alpha = 0.17f * strength),
-                Color.White.copy(alpha = 0.05f * strength),
-                Color.White.copy(alpha = 0.11f * strength),
-            ),
-        ),
-    )
-    .border(0.7.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.45f), Color.White.copy(alpha = 0.06f))), shape)
+    .background(Color(0xFF0C0A16).copy(alpha = if (floating) 0.62f else 0.22f))
+    .drawWithCache {
+        val k = strength.coerceIn(0.5f, 2f)
+        val m = max(size.width, size.height)
+        val wash = Brush.verticalGradient(
+            listOf(Color.White.copy(alpha = 0.13f * k), Color.White.copy(alpha = 0.04f * k), Color.White.copy(alpha = 0.07f * k)),
+        )
+        val sheen = Brush.radialGradient(
+            listOf(Color.White.copy(alpha = 0.16f * k), Color.White.copy(alpha = 0f)),
+            center = Offset(size.width * 0.22f, 0f),
+            radius = m * 0.7f,
+        )
+        val rim = Brush.linearGradient(
+            0f to Color.White.copy(alpha = 0.85f),
+            0.3f to Color.White.copy(alpha = 0.18f),
+            0.6f to Color.White.copy(alpha = 0.06f),
+            1f to Color.White.copy(alpha = 0.45f),
+            start = Offset.Zero,
+            end = Offset(size.width, size.height),
+        )
+        val outline = shape.createOutline(size, layoutDirection, this)
+        // The outline is clipped by the shape, so only the inner half of the stroke shows.
+        val stroke = Stroke(width = 1.6.dp.toPx())
+        onDrawWithContent {
+            drawRect(wash)
+            drawRect(sheen)
+            drawContent()
+            drawOutline(outline, rim, style = stroke)
+        }
+    }
 
 /** TV remote focus: grow a little and draw a white ring. No-op look on touch screens. Put it before clickable. */
 fun Modifier.focusRing(shape: Shape, scale: Float = 1.06f): Modifier = composed {
@@ -172,20 +215,38 @@ fun AppBackground(modifier: Modifier = Modifier) {
         animationSpec = infiniteRepeatable(tween(22_000, easing = LinearEasing), RepeatMode.Reverse),
         label = "drift",
     )
-    Canvas(modifier.fillMaxSize().background(Color.Black)) {
+    val b by t.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(31_000, easing = LinearEasing), RepeatMode.Reverse),
+        label = "drift2",
+    )
+    Canvas(modifier.fillMaxSize().background(Color(0xFF07060C))) {
         val w = size.width
         val h = size.height
         val m = max(w, h)
         fun blob(color: Color, x: Float, y: Float, r: Float) {
             val center = Offset(x, y)
-            drawCircle(Brush.radialGradient(listOf(color.copy(alpha = 0.85f), color.copy(alpha = 0f)), center, r), r, center)
+            drawCircle(
+                Brush.radialGradient(
+                    0f to color,
+                    0.45f to color.copy(alpha = 0.55f),
+                    1f to color.copy(alpha = 0f),
+                    center = center,
+                    radius = r,
+                ),
+                r,
+                center,
+            )
         }
-        blob(c.b1, w * (0.15f + 0.2f * a), h * (0.1f + 0.1f * a), m * 0.62f)
-        blob(c.b2, w * (0.95f - 0.25f * a), h * (0.45f + 0.1f * a), m * 0.58f)
-        blob(c.b3, w * (0.3f + 0.3f * a), h * (1f - 0.15f * a), m * 0.58f)
+        blob(c.b1, w * (0.1f + 0.25f * a), h * (0.08f + 0.1f * a), m * 0.6f)
+        blob(c.b2, w * (1f - 0.3f * a), h * (0.4f + 0.12f * a), m * 0.55f)
+        blob(c.b3, w * (0.25f + 0.35f * a), h * (0.95f - 0.15f * a), m * 0.6f)
+        blob(lerp(c.b1, c.b3, 0.5f), w * (0.75f - 0.4f * b), h * (0.72f - 0.3f * b), m * 0.38f)
+        // Darken toward the bottom so text and the floating bars stay readable, but keep the color.
         drawRect(
             Brush.verticalGradient(
-                listOf(Color.Black.copy(alpha = 0.25f), Color.Black.copy(alpha = 0.55f), Color.Black.copy(alpha = 0.8f)),
+                listOf(Color.Black.copy(alpha = 0.05f), Color.Black.copy(alpha = 0.3f), Color.Black.copy(alpha = 0.6f)),
             ),
         )
     }

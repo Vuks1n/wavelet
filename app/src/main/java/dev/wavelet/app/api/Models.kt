@@ -33,7 +33,8 @@ data class Item(
 
 data class Category(val id: String, val name: String, val image: String?)
 
-data class Me(val id: String, val name: String)
+/** A titled row of cards, like the shelves on Spotify's home page. */
+data class Shelf(val title: String, val items: List<Item>)
 
 data class SearchData(
     val tracks: List<Item>,

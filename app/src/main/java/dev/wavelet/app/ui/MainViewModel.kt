@@ -28,34 +28,35 @@ import dev.wavelet.app.api.Category
 import dev.wavelet.app.api.Item
 import dev.wavelet.app.api.Kind
 import dev.wavelet.app.api.SearchData
+import dev.wavelet.app.api.Shelf
 import dev.wavelet.app.api.SpotifyApi
 import dev.wavelet.app.pair.PairClient
 import dev.wavelet.app.service.PlaybackService
 import dev.wavelet.app.web.EngineEvent
+import dev.wavelet.app.web.Gql
+import dev.wavelet.app.web.Pathfinder
 import dev.wavelet.app.web.PlayerEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
 import java.io.IOException
+import java.util.TimeZone
 
 /** Loading state for one screen section. */
 data class Section<T>(val loading: Boolean = true, val data: T? = null, val error: String? = null)
 
-data class HomeData(val name: String, val playlists: List<Item>, val recent: List<Item>, val artists: List<Item>, val top: List<Item>)
-data class DiscoverData(val releases: List<Item>, val categories: List<Category>, val becauseArtist: String?, val because: List<Item>)
+/** [quick] fills the tile grid at the top; empty means "use the library's playlists". */
+data class HomeData(val greeting: String?, val quick: List<Item>, val shelves: List<Shelf>)
+data class DiscoverData(val shelves: List<Shelf>, val categories: List<Category>)
 data class LibraryData(val playlists: List<Item>, val albums: List<Item>, val artists: List<Item>)
 data class ToastMsg(val text: String, val icon: ImageVector?, val id: Long = System.nanoTime())
 
@@ -67,6 +68,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         private const val TAG = "MainViewModel"
+        private const val HOME_SHELVES = 5
         val LIKED = Item("liked", "spotify:collection:tracks", Kind.COLLECTION, "Liked songs", "Playlist", null)
     }
 
@@ -98,11 +100,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             Prefs.loggedIn.collectLatest { loggedIn ->
-                if (loggedIn) {
-                    // Wait for the hidden player to hand us a token, then load everything.
-                    withTimeoutOrNull(60_000) { PlayerEngine.token.filterNotNull().first() }
-                    refreshAll()
-                }
+                if (loggedIn) refreshAll()
             }
         }
         viewModelScope.launch {
@@ -117,8 +115,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
-            PlayerEngine.state.map { it.trackId }.distinctUntilChanged().collectLatest { id ->
-                liked = id.isNotEmpty() && soft(false) { SpotifyApi.isLiked(id) }
+            // The web player's own heart button says if the song is saved; ask the Web API only if it isn't there.
+            PlayerEngine.state.map { it.trackId to it.liked }.distinctUntilChanged().collectLatest { (id, saved) ->
+                liked = when {
+                    id.isEmpty() -> false
+                    saved >= 0 -> saved == 1
+                    else -> soft(false) { SpotifyApi.isLiked(id) }
+                }
             }
         }
         viewModelScope.launch {
@@ -150,47 +153,66 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val d = detail ?: return
         detailJob?.cancel()
         detailState.value = Section()
-        detailJob = load(detailState) { SpotifyApi.tracksOf(d) }
+        detailJob = load(detailState) { Pathfinder.tracksOf(d) ?: SpotifyApi.tracksOf(d) }
     }
 
     // ---- Loading ----
+    // Screens come from the web player's own API (Pathfinder), mostly from responses the hidden page
+    // already fetched for itself, so opening the app costs Spotify almost no extra requests.
+    // The public Web API is only a fallback: it rate-limits the web player's token (429).
+
+    /** Home shows the first few shelves of Spotify's home feed; Discover gets the rest. */
+    private var moreShelves: List<Shelf> = emptyList()
+
     fun refreshAll() {
-        loadHome()
-        loadDiscover()
+        viewModelScope.launch {
+            loadHome().join()
+            loadDiscover()
+        }
         loadLibrary()
     }
 
-    fun loadHome() = load(home) {
-        coroutineScope {
-            val me = async { SpotifyApi.me() }
-            val playlists = async { soft(emptyList()) { SpotifyApi.playlists() } }
-            val recent = async { soft(emptyList()) { SpotifyApi.recent() } }
-            val artists = async { soft(emptyList()) { SpotifyApi.topArtists() } }
-            val top = async { soft(emptyList()) { SpotifyApi.topTracks() } }
-            HomeData(me.await().name, playlists.await(), recent.await(), artists.await(), top.await())
+    private val homeVars get() = JSONObject().put("timeZone", TimeZone.getDefault().id)
+
+    fun loadHome(): Job = load(home) {
+        val o = Pathfinder.await(25_000, "home") ?: Pathfinder.direct("home", homeVars)
+        if (o != null) {
+            val h = Pathfinder.home(o)
+            // Spotify's first shelf is usually the untitled shortcuts grid.
+            val first = h.shelves.firstOrNull()
+            val quick = if (first != null && first.title.isBlank()) first.items else emptyList()
+            val rest = h.shelves.filter { it.title.isNotBlank() }
+            moreShelves = rest.drop(HOME_SHELVES)
+            HomeData(h.greeting, quick, rest.take(HOME_SHELVES))
+        } else {
+            moreShelves = emptyList()
+            val recent = SpotifyApi.recent()
+            HomeData(null, emptyList(), listOf(Shelf("Recently played", recent)))
         }
     }
 
     fun loadDiscover() = load(discover) {
-        coroutineScope {
-            val releases = async { soft(emptyList()) { SpotifyApi.newReleases() } }
-            val categories = async { soft(emptyList()) { SpotifyApi.categories() } }
-            val artist = soft(emptyList()) { SpotifyApi.topArtists() }.firstOrNull()
-            val because = if (artist != null) soft(emptyList()) { SpotifyApi.tracksOf(artist) } else emptyList()
-            val data = DiscoverData(releases.await(), categories.await(), artist?.title, because)
-            if (data.releases.isEmpty() && data.categories.isEmpty() && because.isEmpty()) {
-                throw IOException("Couldn't load Discover")
-            }
-            data
-        }
+        val browse = Pathfinder.query(listOf("browseAll"), browseVars(), "/search") { it.op == "browseAll" }
+        val data = DiscoverData(moreShelves, browse?.let { Pathfinder.categories(it) }.orEmpty())
+        if (data.shelves.isEmpty() && data.categories.isEmpty()) throw IOException("Couldn't load Discover")
+        data
     }
 
+    private fun browseVars() = JSONObject()
+        .put("pagePagination", JSONObject().put("offset", 0).put("limit", 10))
+        .put("sectionPagination", JSONObject().put("offset", 0).put("limit", 99))
+
     fun loadLibrary() = load(library) {
-        coroutineScope {
-            val playlists = async { soft(emptyList()) { SpotifyApi.playlists() } }
-            val albums = async { soft(emptyList()) { SpotifyApi.savedAlbums() } }
-            val artists = async { soft(emptyList()) { SpotifyApi.followedArtists() } }
-            LibraryData(playlists.await(), albums.await(), artists.await())
+        var o = Pathfinder.await(20_000, "libraryV3")
+        // The page's sidebar loads the first page only; ask for more if it looks cut off.
+        if (o == null || Gql.items(o).size >= 45) {
+            o = soft<JSONObject?>(null) { Pathfinder.direct("libraryV3", JSONObject().put("offset", 0).put("limit", 300)) } ?: o
+        }
+        if (o != null) {
+            val all = Gql.items(o)
+            LibraryData(all.filter { it.kind == Kind.PLAYLIST }, all.filter { it.kind == Kind.ALBUM }, all.filter { it.kind == Kind.ARTIST })
+        } else {
+            LibraryData(SpotifyApi.playlists(), soft(emptyList()) { SpotifyApi.savedAlbums() }, soft(emptyList()) { SpotifyApi.followedArtists() })
         }
     }
 
@@ -220,7 +242,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun friendly(e: Exception): String = when {
         e is ApiException && (e.code == 401 || e.code == 403) -> "Spotify rejected the request (${e.code}). Try logging out and back in."
-        e is ApiException && e.code == 429 -> "Spotify is rate-limiting requests. Wait a minute and try again."
+        e is ApiException && e.code == 429 -> "Spotify is limiting requests right now. Try again " +
+            (if (e.retryAfter > 90) "in ${(e.retryAfter + 59) / 60} minutes." else "in a minute.")
         e is ApiException -> e.message ?: "Spotify returned an error."
         e is IOException -> "Couldn't connect. Check your internet and try again."
         else -> e.message ?: "Something went wrong. Try again."
@@ -247,7 +270,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         searchJob = viewModelScope.launch {
             results.value = Section(true, results.value.data)
             results.value = try {
-                Section(false, SpotifyApi.search(q))
+                val found = Pathfinder.search(q)
+                Section(false, if (found != null) SearchData(
+                    tracks = found.filter { it.kind == Kind.TRACK },
+                    artists = found.filter { it.kind == Kind.ARTIST },
+                    albums = found.filter { it.kind == Kind.ALBUM },
+                    playlists = found.filter { it.kind == Kind.PLAYLIST },
+                ) else SpotifyApi.search(q))
             } catch (e: TimeoutCancellationException) {
                 Section(false, null, "The player is taking too long to start. Try again.")
             } catch (e: CancellationException) {
@@ -280,25 +309,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---- Playback ----
-    private fun startPlayback(fallbackUri: String, block: suspend () -> Unit) = viewModelScope.launch {
+    /**
+     * Tries the Web API first (it can start any song in any list), and if that fails (rate limited, no
+     * device yet, free account limits) opens the item's page in the web player and presses play there.
+     */
+    private fun startPlayback(pageUri: String, trackId: String?, block: suspend () -> Unit) = viewModelScope.launch {
         try {
             block()
         } catch (e: Exception) {
             if (e is CancellationException && e !is TimeoutCancellationException) throw e
-            // Web API couldn't start it (no device yet, free account limits...): press play inside the web player instead.
-            Log.w(TAG, "Web API playback failed, using page fallback", e)
-            PlayerEngine.openAndPlay(fallbackUri)
+            Log.w(TAG, "Web API playback failed, using the web player page", e)
+            PlayerEngine.openAndPlay(pageUri, trackId)
             showToast("Starting playback…", Icons.Rounded.PlayArrow)
         }
     }
 
-    fun playTrack(t: Item) = startPlayback(t.uri) { SpotifyApi.play(null, listOf(t.uri), null) }
+    fun playTrack(t: Item) = startPlayback(t.uri, null) { SpotifyApi.play(null, listOf(t.uri), null) }
 
-    fun playList(list: List<Item>, start: Item) = startPlayback(start.uri) {
-        SpotifyApi.play(null, list.map { it.uri }, start.uri)
+    fun playList(list: List<Item>, start: Item) = startPlayback(start.uri, null) {
+        SpotifyApi.play(null, list.filter { it.kind == Kind.TRACK }.map { it.uri }, start.uri)
     }
 
-    fun playContext(ctx: Item, tracks: List<Item>, start: Item?) = startPlayback(start?.uri ?: ctx.uri) {
+    fun playContext(ctx: Item, tracks: List<Item>, start: Item?) = startPlayback(ctx.uri, start?.id) {
         when (ctx.kind) {
             Kind.PLAYLIST, Kind.ALBUM -> SpotifyApi.play(ctx.uri, null, start?.uri)
             Kind.ARTIST ->
@@ -327,8 +359,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                liked = !on
-                showToast("Couldn't update Liked songs. Try again.")
+                // Web API refused (often rate limited): press the web player's own heart instead.
+                // Only for saving: on newer web players the saved button opens a menu instead of unsaving.
+                if (on) {
+                    PlayerEngine.js("var b=__wv.likeButton();if(b)b.click()")
+                    showToast("Added to Liked songs", Icons.Rounded.Favorite)
+                } else {
+                    liked = true
+                    showToast("Couldn't update Liked songs. Try again later.")
+                }
             }
         }
     }
@@ -348,7 +387,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun logout() {
         PlaybackService.stop(getApplication())
         PlayerEngine.reset()
-        SpotifyApi.forget()
+        Pathfinder.forget()
         Session.clear()
         selectTab(Tab.HOME)
         showNow = false

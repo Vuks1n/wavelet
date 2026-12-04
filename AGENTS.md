@@ -60,7 +60,9 @@ Don't upgrade these unless a build error forces it.
   remove and Clear.
 - **Login** is the `sp_dc` cookie. Phone: real Spotify login page in a WebView, or paste sp_dc.
   TV: QR code (see below), or the login page on the TV.
-- Look: dark, translucent "liquid glass" surfaces over slowly drifting blurred color blobs,
+- Look: dark, translucent "liquid glass" surfaces over slowly drifting blurred color blobs
+  (`Modifier.glass`: smoky tint, white wash, top-left specular sheen, gradient rim; `floating = true`
+  for bars over scrolling content). Dynamic color keeps colors saturated and ignores grey covers,
   floating pill tab bar, separate round search button, mini player. The HTML prototype in
   `design/preview/` (open `index.html` in a browser) is the visual reference. Its "Player engine"
   setting was dropped on purpose.
@@ -74,9 +76,10 @@ MainActivity (Compose)
  │    assets/wavelet.js (document start) ──► JsBridge (@JavascriptInterface)
  │        onToken(accessToken)  onDevice(deviceId)  onState(json)  onAdBlocked()  onLoggedOut()
  ├─ PhoneShell / TvShell: native screens
- │    data  ─► SpotifyApi (api.spotify.com/v1 with the captured web-player token)
- │    play X ─► SpotifyApi.play(device_id = hidden player)   fallback: PlayerEngine.openAndPlay(uri)
- │    pause/next/prev/shuffle/repeat ─► JS clicks inside the web player (__wv.*)
+ │    data  ─► Pathfinder (the web player's own GraphQL API, run inside the hidden page)
+ │             fallback only: SpotifyApi (api.spotify.com/v1 with the captured token)
+ │    play X ─► SpotifyApi.play(device_id = hidden player)   fallback: PlayerEngine.openAndPlay(uri, trackId)
+ │    pause/next/prev/shuffle/repeat/like state ─► the web player's own buttons (__wv.*)
  └─ PlaybackService: foreground service + MediaSession + media notification
 ```
 
@@ -84,10 +87,11 @@ Key files:
 
 | File | What it does |
 |---|---|
-| `app/src/main/assets/wavelet.js` | Linux spoof; hooks `fetch`/XHR to capture `Authorization: Bearer` token and the Connect device id; polls now-playing state every 500 ms; `window.__wv` controls; mutes/skips audio ads; detects logged-out player |
+| `app/src/main/assets/wavelet.js` | Linux spoof; hooks `fetch`/XHR to capture the token, the Connect device id and every pathfinder call (operation name, hash, variables, headers; responses are copied to Kotlin); scans the web player's JS bundles for more operation hashes; `__wv.gql` (replay an operation), `__wv.go` (SPA navigation without stopping playback), `__wv.playPage`; polls now-playing state every 500 ms; mutes/skips audio ads; detects logged-out player |
 | `web/PlayerEngine.kt` | Owns the single hidden WebView (process-lifetime, `MutableContextWrapper`), WebView settings, Widevine permission grant, request interception (backup token capture + ad blocking), renderer-crash recovery, `NowPlaying` state flow, `JsBridge` |
 | `web/AdBlock.kt` | Network half of the ad blocker: ad/tracker hosts and Spotify ad paths (`/ads/`, `/ad-logic/`, `/gabo-receiver-service/`) get an empty 204 |
-| `api/SpotifyApi.kt` | Web API calls (me, playlists, recently played, top artists/tracks, new releases, categories, search, playlist/album/artist tracks, play, seek, like). Retries on 401 (waits for refreshed token) and 429 |
+| `web/Pathfinder.kt` | **Main data source.** Talks to `api-partner.spotify.com/pathfinder` (the web player's private GraphQL API) through the page. `Gql` is a shape-agnostic extractor: it walks any JSON and pulls out songs/albums/artists/playlists by their `spotify:` URIs, so response layout changes don't break it |
+| `api/SpotifyApi.kt` | Public Web API. Fallback for screens, and used for single user actions (start playback, seek, like). After a 429 it fails fast until Retry-After passes |
 | `Prefs.kt` | `Prefs` (settings, history, sp_dc, StateFlows) and `Session` (read/write the sp_dc cookie via `CookieManager`; it's HttpOnly so page JS can't) |
 | `pair/Pairing.kt` | QR login: `PairServer` (TV, tiny HTTP server on port 8787), `PairClient` (phone), `Qr` (ZXing bitmap) |
 | `service/PlaybackService.kt` | Foreground service (`mediaPlayback` type), MediaSessionCompat, MediaStyle notification. Started by `WaveletApp` whenever playback starts |
@@ -98,6 +102,38 @@ Key files:
 | `ui/PhoneShell.kt` | Phone chrome: floating tab bar, search orb, mini player, now-playing sheet, overlays |
 | `ui/TvShell.kt` | TV chrome: glass side rail, bottom player bar. D-pad driven, `focusRing` everywhere |
 | `ui/Login.kt` | Phone login card, TV QR login screen, Spotify login WebView |
+
+### Where screen data comes from (and why)
+
+The public Web API (`api.spotify.com/v1`) rate-limits the web player's token hard: the first real
+build showed "Spotify is rate-limiting requests" on Home. So screens no longer use it. Instead:
+
+1. **Tee.** The hidden page fetches Home (`home`) and Your Library (`libraryV3`) by itself on load.
+   The fetch hook copies those responses to Kotlin (`JsBridge.onGql` → `Pathfinder.onPageResponse`).
+   Opening the app costs Spotify zero extra requests.
+2. **Replay.** `Pathfinder.direct(op, vars)` → `__wv.gql`: re-runs an operation inside the page with
+   the page's own headers (authorization, client-token, app-platform, ...), its persisted-query hash,
+   and its last variables with ours merged on top.
+3. **Navigate.** If the page hasn't used an operation yet (no hash/variables), `Pathfinder.viaPage`
+   moves the web player to the matching page with `history.pushState` (playback keeps going) and
+   waits for the page to fetch it. That also teaches step 2 the operation for next time.
+4. Only if all that fails: `SpotifyApi` (v1).
+
+| Screen | Operation(s) | Page used for step 3 |
+|---|---|---|
+| Home (greeting, shortcuts grid, first 5 shelves) | `home` | (loaded on start) |
+| Discover (remaining home shelves + moods) | `browseAll` | `/search` |
+| Library | `libraryV3` | (loaded on start) |
+| Search | `searchDesktop` | `/search/<query>` |
+| Playlist / album / artist / Liked songs | `fetchPlaylist`, `getAlbum`, `queryArtistOverview`, `fetchLibraryTracks` | `/playlist/<id>` etc. |
+
+Operation names and variables are Spotify internals. If a screen stays empty: connect a debug build
+over adb, open `chrome://inspect`, look at the Network tab for `pathfinder` requests and update the
+names/variables in `Pathfinder.kt`. `Gql.items` doesn't care about the response layout.
+
+Playback start: `SpotifyApi.play` first (it can start any song in any list). If it fails (429, no device),
+`PlayerEngine.openAndPlay(uri, trackId)` navigates the page to the playlist/album and clicks that song's
+row, or the big play button; if nothing starts within 12 s it reloads the page there.
 
 ### QR login flow (TV)
 
@@ -121,11 +157,11 @@ Cleartext HTTP is allowed (`res/xml/network_security_config.xml`) only because o
    `user-widget-link`, `play-button`, `action-bar-row`, and the ad markers). Spotify changes these.
    Debug builds enable WebView remote debugging: on a device connected over adb, open
    `chrome://inspect` on a desktop Chrome to see the hidden page and check selectors.
-3. **Web API endpoints** Spotify has restricted for third-party apps (recommendations, featured
-   playlists, categories, related artists). We use the web player's first-party token, which
-   usually still works, and every optional section degrades to empty instead of failing the screen.
+3. **Pathfinder operation names/variables** (see "Where screen data comes from"). Don't move screens
+   back to `api.spotify.com/v1`: it returns 429 for the web player's token. Never add retries on 429.
 4. **Playback start**: `SpotifyApi.play` needs the hidden player's device id. If the API call fails,
-   `PlayerEngine.openAndPlay` navigates the hidden player to the item page and clicks its play button.
+   `PlayerEngine.openAndPlay` navigates the hidden player to the item page and clicks the row or play
+   button (`tracklist-row`, `play-button` selectors).
 5. **Old devices**: Android 6 phones and cheap TV boxes often have an old WebView or no Widevine.
    The spoof gets past Spotify's browser check, but if the WebView is too old to run the web
    player's JavaScript, or lacks Widevine, playback can't work. Tell the user to update

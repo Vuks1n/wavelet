@@ -97,7 +97,7 @@ private fun Rail(vm: MainViewModel) {
     val c = LocalColors.current
     Column(Modifier.padding(start = 24.dp).fillMaxHeight(), verticalArrangement = Arrangement.Center) {
         Column(
-            Modifier.width(76.dp).glass(RoundedCornerShape(38.dp)).padding(vertical = 12.dp),
+            Modifier.width(76.dp).glass(RoundedCornerShape(38.dp), floating = true).padding(vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -132,7 +132,7 @@ private fun Rail(vm: MainViewModel) {
 private fun TvPlayerBar(vm: MainViewModel, now: NowPlaying, modifier: Modifier) {
     val c = LocalColors.current
     Row(
-        modifier.fillMaxWidth().height(78.dp).glass(RoundedCornerShape(50), 1.3f).padding(horizontal = 12.dp),
+        modifier.fillMaxWidth().height(78.dp).glass(RoundedCornerShape(50), 1.3f, floating = true).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {

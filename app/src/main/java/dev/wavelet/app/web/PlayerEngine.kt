@@ -40,6 +40,8 @@ data class NowPlaying(
     val pos: Int = 0,
     val dur: Int = 0,
     val ad: Boolean = false,
+    /** 1 saved in Liked songs, 0 not saved, -1 unknown (read from the web player's heart button). */
+    val liked: Int = -1,
     val shuffle: Boolean = false,
     val repeat: Boolean = false,
 ) {
@@ -78,6 +80,7 @@ object PlayerEngine {
     private var loaded = false
     private var docStart = false
     private var playPageAfterLoad = false
+    private var playTrackAfterLoad: String? = null
 
     val state = MutableStateFlow(NowPlaying())
     val token = MutableStateFlow<String?>(null)
@@ -122,7 +125,7 @@ object PlayerEngine {
     }
 
     // ---- Controls (clicks inside the web player) ----
-    private fun js(code: String) {
+    fun js(code: String) {
         main.post { web?.evaluateJavascript("try{$code}catch(e){}", null) }
     }
 
@@ -135,20 +138,47 @@ object PlayerEngine {
     fun repeat() = js("__wv.repeat()")
     fun setAdblock(on: Boolean) = js("__wv.adblock=$on")
 
-    /** Last resort when the Web API refuses to start playback: open the item's page and press play there. */
-    fun openAndPlay(uri: String) {
+    /** Web path for a spotify: URI, e.g. spotify:album:x -> /album/x. */
+    fun pathOf(uri: String): String? {
         val p = uri.split(":")
-        val path = when {
-            uri.contains(":collection") -> "collection/tracks"
-            p.size >= 3 && p[1] in setOf("track", "album", "artist", "playlist") -> "${p[1]}/${p[2]}"
-            else -> return
+        return when {
+            uri.contains(":collection") -> "/collection/tracks"
+            p.size >= 3 && p[1] in setOf("track", "album", "artist", "playlist") -> "/${p[1]}/${p[2]}"
+            else -> null
         }
+    }
+
+    /** Move the web player to [path] without reloading it (playback continues). */
+    fun go(path: String) = js("__wv.go(${JSONObject.quote(path)})")
+
+    /** Full page load of [path]. Stops playback, so only use it when nothing is playing. */
+    fun load(path: String) {
         main.post {
             val w = web ?: return@post
-            playPageAfterLoad = true
             loaded = true
-            w.loadUrl(HOME + path)
+            w.loadUrl(HOME + path.removePrefix("/"))
         }
+    }
+
+    /**
+     * Start playback without the Web API: open the item's page inside the web player and press play there
+     * (the row for [trackId] if given, otherwise the big play button). If the page doesn't react, reload it.
+     */
+    fun openAndPlay(uri: String, trackId: String? = null) {
+        val path = pathOf(uri) ?: return
+        val before = state.value
+        js("__wv.playPage(${JSONObject.quote(path)}, ${if (trackId == null) "null" else JSONObject.quote(trackId)})")
+        main.postDelayed({
+            val now = state.value
+            val started = now.playing && (now.trackId != before.trackId || !before.playing)
+            if (!started && !now.playing) {
+                val w = web ?: return@postDelayed
+                playPageAfterLoad = true
+                playTrackAfterLoad = trackId
+                loaded = true
+                w.loadUrl(HOME + path.removePrefix("/"))
+            }
+        }, 12_000)
     }
 
     /** Adds the spoof script at document start when the WebView supports it. Returns false on old WebViews. */
@@ -230,7 +260,9 @@ object PlayerEngine {
             view.evaluateJavascript(script, null)
             if (playPageAfterLoad && url != null && Uri.parse(url).host == "open.spotify.com") {
                 playPageAfterLoad = false
-                view.evaluateJavascript("try{__wv.playPage()}catch(e){}", null)
+                val t = playTrackAfterLoad?.let { JSONObject.quote(it) } ?: "null"
+                playTrackAfterLoad = null
+                view.evaluateJavascript("try{__wv.playPage(null, $t)}catch(e){}", null)
             }
         }
 
@@ -274,6 +306,7 @@ class JsBridge {
             pos = o.optInt("pos"),
             dur = o.optInt("dur"),
             ad = o.optBoolean("ad"),
+            liked = o.optInt("liked", -1),
             shuffle = o.optBoolean("shuffle"),
             repeat = o.optBoolean("repeat"),
         )
@@ -288,6 +321,18 @@ class JsBridge {
     @JavascriptInterface
     fun onLoggedOut() {
         PlayerEngine.events.tryEmit(EngineEvent.LoggedOut)
+    }
+
+    /** A pathfinder response the page fetched by itself. */
+    @JavascriptInterface
+    fun onGql(op: String?, vars: String?, body: String?) {
+        if (op != null && body != null) Pathfinder.onPageResponse(op, vars ?: "{}", body)
+    }
+
+    /** Result of a pathfinder call we asked for with __wv.gql. */
+    @JavascriptInterface
+    fun onGqlResult(id: Int, status: Int, body: String?) {
+        Pathfinder.onResult(id, status, body.orEmpty())
     }
 
     @JavascriptInterface
