@@ -1,0 +1,9 @@
+<!-- Launcher icon for Android 6/7 (no adaptive icons). Solid colors only: Android 6 vectors can't do gradients. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#120D24" android:pathData="M30,6h48a24,24 0,0 1,24 24v48a24,24 0,0 1,-24 24h-48a24,24 0,0 1,-24 -24v-48a24,24 0,0 1,24 -24z"/>
+    <path android:fillColor="#B9A8FF" android:pathData="M33,46h7v16h-7z"/>
+    <path android:fillColor="#FF7AB6" android:pathData="M44,36h7v36h-7z"/>
+    <path android:fillColor="#FFB36B" android:pathData="M55,30h7v48h-7z"/>
+    <path android:fillColor="#6BE3FF" android:pathData="M66,40h7v28h-7z"/>
+</vector>

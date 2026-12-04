@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wavelet preview</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <filter id="lg" x="0" y="0" width="100%" height="100%">
+    <feTurbulence type="fractalNoise" baseFrequency="0.006 0.01" numOctaves="2" seed="11" result="n"/>
+    <feGaussianBlur in="n" stdDeviation="3" result="nb"/>
+    <feDisplacementMap in="SourceGraphic" in2="nb" scale="34" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+</svg>
+
+<header class="top">
+  <div class="brand"><div class="logo"></div>Wavelet <small>interactive preview</small></div>
+  <div class="seg glass" id="seg">
+    <div class="ind"></div>
+    <button data-act="view" data-v="both">Phone + TV</button>
+    <button data-act="view" data-v="phone">Phone</button>
+    <button data-act="view" data-v="tv">TV</button>
+  </div>
+  <div class="tr">
+    <span class="hint">TV: <kbd>arrows</kbd> <kbd>Enter</kbd> <kbd>Esc</kbd></span>
+    <button class="rst glass press" data-act="reset">Reset demo</button>
+  </div>
+</header>
+
+<main id="stage">
+  <div class="box" id="pbox">
+    <div class="scaler" id="pscale">
+      <div class="pshell">
+        <div class="phone paused" id="phone">
+          <div class="bg"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div></div>
+          <div class="shade"></div>
+          <div class="status"><span data-clock></span><span class="r">
+            <svg class="i" viewBox="0 0 24 24" style="width:18px"><path d="M2 18h3v3H2zM7 14h3v7H7zM12 10h3v11h-3zM17 6h3v15h-3z" fill="#fff" stroke="none"/></svg>
+            <span class="bat"><i></i></span></span></div>
+          <div class="island" id="island">
+            <div class="live-l art spin" data-b="art"></div>
+            <div class="it"></div>
+            <canvas class="viz live-r" data-n="4" width="40" height="28"></canvas>
+          </div>
+          <div class="scroll" id="pScreen"></div>
+          <div class="mini glass lens" data-act="sheet" data-v="now">
+            <div class="art spin" data-b="art"></div>
+            <div class="tx"><b data-b="title"></b><span data-b="artist"></span></div>
+            <button class="ibtn press" data-act="toggle" data-b="playicon" aria-label="Play or pause"></button>
+            <button class="ibtn press" data-act="next" data-b="nexticon" aria-label="Next"></button>
+            <div class="pbar"><i data-b="prog"></i></div>
+          </div>
+          <div class="tabbar glass lens" id="tabbar">
+            <div class="tab-ind" id="tabind"></div>
+            <button class="tab" data-act="tab" data-v="home"></button>
+            <button class="tab" data-act="tab" data-v="discover"></button>
+            <button class="tab" data-act="tab" data-v="library"></button>
+          </div>
+          <button class="sbtn glass lens press" data-act="tab" data-v="search" aria-label="Search"></button>
+          <div class="sheet now" id="sNow"></div>
+          <div class="sheet settings" id="sSet"></div>
+          <div class="sheet web" id="sWeb"></div>
+          <div class="sheet scan" id="sScan"></div>
+        </div>
+      </div>
+    </div>
+    <div class="caption">Android phone · Android 6+</div>
+  </div>
+
+  <div class="box" id="tbox">
+    <div class="scaler" id="tscale">
+      <div class="tvshell">
+        <div class="tv paused" id="tv">
+          <div class="bg"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div></div>
+          <div class="shade"></div>
+          <div id="tvIn"></div>
+        </div>
+      </div>
+      <div class="tvstand"></div>
+    </div>
+    <div class="caption">Android TV · remote / D-pad</div>
+  </div>
+</main>
+
+<script src="app.js"></script>
+<script src="ui.js"></script>
+<script src="tv.js"></script>
+</body>
+</html>

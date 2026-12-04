@@ -1,0 +1,393 @@
+package dev.wavelet.app.ui
+
+import android.app.Application
+import android.content.Context
+import android.util.Log
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RemoveModerator
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import dev.wavelet.app.HistoryEntry
+import dev.wavelet.app.Prefs
+import dev.wavelet.app.Session
+import dev.wavelet.app.api.ApiException
+import dev.wavelet.app.api.Category
+import dev.wavelet.app.api.Item
+import dev.wavelet.app.api.Kind
+import dev.wavelet.app.api.SearchData
+import dev.wavelet.app.api.SpotifyApi
+import dev.wavelet.app.pair.PairClient
+import dev.wavelet.app.service.PlaybackService
+import dev.wavelet.app.web.EngineEvent
+import dev.wavelet.app.web.PlayerEngine
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
+
+/** Loading state for one screen section. */
+data class Section<T>(val loading: Boolean = true, val data: T? = null, val error: String? = null)
+
+data class HomeData(val name: String, val playlists: List<Item>, val recent: List<Item>, val artists: List<Item>, val top: List<Item>)
+data class DiscoverData(val releases: List<Item>, val categories: List<Category>, val becauseArtist: String?, val because: List<Item>)
+data class LibraryData(val playlists: List<Item>, val albums: List<Item>, val artists: List<Item>)
+data class ToastMsg(val text: String, val icon: ImageVector?, val id: Long = System.nanoTime())
+
+enum class LibFilter(val label: String) { PLAYLISTS("Playlists"), ALBUMS("Albums"), ARTISTS("Artists") }
+
+@OptIn(FlowPreview::class)
+class MainViewModel(app: Application) : AndroidViewModel(app) {
+    enum class Tab { HOME, DISCOVER, SEARCH, LIBRARY, SETTINGS }
+
+    companion object {
+        private const val TAG = "MainViewModel"
+        val LIKED = Item("liked", "spotify:collection:tracks", Kind.COLLECTION, "Liked songs", "Playlist", null)
+    }
+
+    // ---- Navigation (Compose state) ----
+    var tab by mutableStateOf(Tab.HOME)
+        private set
+    var detail by mutableStateOf<Item?>(null)
+        private set
+    var showNow by mutableStateOf(false)
+    var showSettings by mutableStateOf(false)
+    var webLogin by mutableStateOf(false)
+    var libFilter by mutableStateOf(LibFilter.PLAYLISTS)
+    var liked by mutableStateOf(false)
+        private set
+    var toast by mutableStateOf<ToastMsg?>(null)
+        private set
+
+    // ---- Data ----
+    val home = MutableStateFlow(Section<HomeData>())
+    val discover = MutableStateFlow(Section<DiscoverData>())
+    val library = MutableStateFlow(Section<LibraryData>())
+    val detailState = MutableStateFlow(Section<List<Item>>())
+    val query = MutableStateFlow("")
+    val results = MutableStateFlow(Section<SearchData>(loading = false))
+
+    private var detailJob: Job? = null
+    private var searchJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            Prefs.loggedIn.collectLatest { loggedIn ->
+                if (loggedIn) {
+                    // Wait for the hidden player to hand us a token, then load everything.
+                    withTimeoutOrNull(60_000) { PlayerEngine.token.filterNotNull().first() }
+                    refreshAll()
+                }
+            }
+        }
+        viewModelScope.launch {
+            PlayerEngine.events.collect { e ->
+                when (e) {
+                    EngineEvent.LoggedOut -> if (Prefs.loggedIn.value) {
+                        logout()
+                        showToast("Your session expired. Log in again.")
+                    }
+                    EngineEvent.AdBlocked -> showToast("Skipped an audio ad", Icons.Rounded.Shield)
+                }
+            }
+        }
+        viewModelScope.launch {
+            PlayerEngine.state.map { it.trackId }.distinctUntilChanged().collectLatest { id ->
+                liked = id.isNotEmpty() && soft(false) { SpotifyApi.isLiked(id) }
+            }
+        }
+        viewModelScope.launch {
+            query.debounce(350).distinctUntilChanged().collect { runSearch(it) }
+        }
+    }
+
+    // ---- Navigation ----
+    fun selectTab(t: Tab) {
+        tab = t
+        closeDetail()
+    }
+
+    fun open(item: Item) {
+        if (item.kind == Kind.TRACK) {
+            playTrack(item)
+            return
+        }
+        detail = item
+        reloadDetail()
+    }
+
+    fun closeDetail() {
+        detail = null
+        detailJob?.cancel()
+    }
+
+    fun reloadDetail() {
+        val d = detail ?: return
+        detailJob?.cancel()
+        detailState.value = Section()
+        detailJob = load(detailState) { SpotifyApi.tracksOf(d) }
+    }
+
+    // ---- Loading ----
+    fun refreshAll() {
+        loadHome()
+        loadDiscover()
+        loadLibrary()
+    }
+
+    fun loadHome() = load(home) {
+        coroutineScope {
+            val me = async { SpotifyApi.me() }
+            val playlists = async { soft(emptyList()) { SpotifyApi.playlists() } }
+            val recent = async { soft(emptyList()) { SpotifyApi.recent() } }
+            val artists = async { soft(emptyList()) { SpotifyApi.topArtists() } }
+            val top = async { soft(emptyList()) { SpotifyApi.topTracks() } }
+            HomeData(me.await().name, playlists.await(), recent.await(), artists.await(), top.await())
+        }
+    }
+
+    fun loadDiscover() = load(discover) {
+        coroutineScope {
+            val releases = async { soft(emptyList()) { SpotifyApi.newReleases() } }
+            val categories = async { soft(emptyList()) { SpotifyApi.categories() } }
+            val artist = soft(emptyList()) { SpotifyApi.topArtists() }.firstOrNull()
+            val because = if (artist != null) soft(emptyList()) { SpotifyApi.tracksOf(artist) } else emptyList()
+            val data = DiscoverData(releases.await(), categories.await(), artist?.title, because)
+            if (data.releases.isEmpty() && data.categories.isEmpty() && because.isEmpty()) {
+                throw IOException("Couldn't load Discover")
+            }
+            data
+        }
+    }
+
+    fun loadLibrary() = load(library) {
+        coroutineScope {
+            val playlists = async { soft(emptyList()) { SpotifyApi.playlists() } }
+            val albums = async { soft(emptyList()) { SpotifyApi.savedAlbums() } }
+            val artists = async { soft(emptyList()) { SpotifyApi.followedArtists() } }
+            LibraryData(playlists.await(), albums.await(), artists.await())
+        }
+    }
+
+    private fun <T> load(flow: MutableStateFlow<Section<T>>, block: suspend () -> T): Job = viewModelScope.launch {
+        flow.value = flow.value.copy(loading = true, error = null)
+        flow.value = try {
+            Section(false, block(), null)
+        } catch (e: TimeoutCancellationException) {
+            Section(false, flow.value.data, "The player is taking too long to start. Check your connection and try again.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "load failed", e)
+            Section(false, flow.value.data, friendly(e))
+        }
+    }
+
+    /** Runs a call that's allowed to fail without failing the whole screen. */
+    private suspend fun <T> soft(default: T, f: suspend () -> T): T = try {
+        f()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "optional call failed", e)
+        default
+    }
+
+    private fun friendly(e: Exception): String = when {
+        e is ApiException && (e.code == 401 || e.code == 403) -> "Spotify rejected the request (${e.code}). Try logging out and back in."
+        e is ApiException && e.code == 429 -> "Spotify is rate-limiting requests. Wait a minute and try again."
+        e is ApiException -> e.message ?: "Spotify returned an error."
+        e is IOException -> "Couldn't connect. Check your internet and try again."
+        else -> e.message ?: "Something went wrong. Try again."
+    }
+
+    // ---- Search ----
+    fun setQuery(q: String) {
+        query.value = q
+    }
+
+    fun submitSearch() {
+        val q = query.value.trim()
+        if (q.isNotEmpty()) Prefs.addHistory(HistoryEntry(query = q))
+    }
+
+    fun retrySearch() = runSearch(query.value)
+
+    private fun runSearch(q: String) {
+        searchJob?.cancel()
+        if (q.isBlank()) {
+            results.value = Section(false, null)
+            return
+        }
+        searchJob = viewModelScope.launch {
+            results.value = Section(true, results.value.data)
+            results.value = try {
+                Section(false, SpotifyApi.search(q))
+            } catch (e: TimeoutCancellationException) {
+                Section(false, null, "The player is taking too long to start. Try again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Section(false, null, friendly(e))
+            }
+        }
+    }
+
+    fun openFromSearch(item: Item) {
+        Prefs.addHistory(HistoryEntry(item = item))
+        open(item)
+    }
+
+    fun openHistory(e: HistoryEntry) {
+        Prefs.addHistory(e)
+        if (e.query != null) query.value = e.query else e.item?.let { open(it) }
+    }
+
+    fun searchFor(text: String) {
+        selectTab(Tab.SEARCH)
+        query.value = text
+        Prefs.addHistory(HistoryEntry(query = text))
+    }
+
+    fun clearHistory() {
+        Prefs.clearHistory()
+        showToast("Search history cleared", Icons.Rounded.History)
+    }
+
+    // ---- Playback ----
+    private fun startPlayback(fallbackUri: String, block: suspend () -> Unit) = viewModelScope.launch {
+        try {
+            block()
+        } catch (e: Exception) {
+            if (e is CancellationException && e !is TimeoutCancellationException) throw e
+            // Web API couldn't start it (no device yet, free account limits...): press play inside the web player instead.
+            Log.w(TAG, "Web API playback failed, using page fallback", e)
+            PlayerEngine.openAndPlay(fallbackUri)
+            showToast("Starting playback…", Icons.Rounded.PlayArrow)
+        }
+    }
+
+    fun playTrack(t: Item) = startPlayback(t.uri) { SpotifyApi.play(null, listOf(t.uri), null) }
+
+    fun playList(list: List<Item>, start: Item) = startPlayback(start.uri) {
+        SpotifyApi.play(null, list.map { it.uri }, start.uri)
+    }
+
+    fun playContext(ctx: Item, tracks: List<Item>, start: Item?) = startPlayback(start?.uri ?: ctx.uri) {
+        when (ctx.kind) {
+            Kind.PLAYLIST, Kind.ALBUM -> SpotifyApi.play(ctx.uri, null, start?.uri)
+            Kind.ARTIST ->
+                if (start == null) SpotifyApi.play(ctx.uri, null, null)
+                else SpotifyApi.play(null, tracks.map { it.uri }, start.uri)
+            else -> {
+                if (tracks.isEmpty()) throw IOException("Nothing to play")
+                SpotifyApi.play(null, tracks.map { it.uri }, (start ?: tracks.first()).uri)
+            }
+        }
+    }
+
+    fun seek(sec: Int) {
+        viewModelScope.launch { soft(Unit) { SpotifyApi.seek(sec * 1000L) } }
+    }
+
+    fun toggleLike() {
+        val id = PlayerEngine.state.value.trackId
+        if (id.isEmpty()) return
+        val on = !liked
+        liked = on
+        viewModelScope.launch {
+            try {
+                SpotifyApi.setLiked(id, on)
+                showToast(if (on) "Added to Liked songs" else "Removed from Liked songs", Icons.Rounded.Favorite)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                liked = !on
+                showToast("Couldn't update Liked songs. Try again.")
+            }
+        }
+    }
+
+    // ---- Settings ----
+    fun setAdblock(on: Boolean) {
+        Prefs.setAdblock(on)
+        PlayerEngine.setAdblock(on)
+        showToast(if (on) "Ad blocker on" else "Ad blocker off", if (on) Icons.Rounded.Shield else Icons.Rounded.RemoveModerator)
+    }
+
+    fun setDynamicColor(on: Boolean) {
+        Prefs.setDynamicColor(on)
+        showToast(if (on) "Dynamic color on" else "Dynamic color off", Icons.Rounded.Palette)
+    }
+
+    fun logout() {
+        PlaybackService.stop(getApplication())
+        PlayerEngine.reset()
+        SpotifyApi.forget()
+        Session.clear()
+        selectTab(Tab.HOME)
+        showNow = false
+        showSettings = false
+        webLogin = false
+        home.value = Section()
+        discover.value = Section()
+        library.value = Section()
+        query.value = ""
+    }
+
+    /** Phone side of QR login: scan the TV's code and send it this phone's sp_dc. */
+    fun scanTv(ctx: Context) {
+        val opts = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
+        GmsBarcodeScanning.getClient(ctx, opts).startScan()
+            .addOnSuccessListener { code -> code.rawValue?.let { sendToTv(it) } }
+            .addOnFailureListener {
+                showToast("The scanner isn't available. Open the link shown under the TV's code in your phone's browser instead.")
+            }
+    }
+
+    private fun sendToTv(raw: String) {
+        val sp = Session.current()
+        if (sp == null) {
+            showToast("Log in on this phone first.")
+            return
+        }
+        viewModelScope.launch {
+            val error = PairClient.send(raw, sp)
+            showToast(error ?: "Your TV is logged in", if (error == null) Icons.Rounded.Tv else null)
+        }
+    }
+
+    fun showToast(text: String, icon: ImageVector? = null) {
+        val m = ToastMsg(text, icon)
+        toast = m
+        viewModelScope.launch {
+            delay(if (text.length > 60) 4200 else 2600)
+            if (toast?.id == m.id) toast = null
+        }
+    }
+}

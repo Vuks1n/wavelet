@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cleartext is needed only for QR pairing: the phone talks to the TV's tiny local server over
+     plain HTTP on your home network (http://192.168.x.x:8787). All Spotify traffic is HTTPS. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

@@ -1,0 +1,12 @@
+<!-- Android TV home screen banner (320x180). Solid colors only for Android 6 compatibility. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp" android:height="180dp" android:viewportWidth="320" android:viewportHeight="180">
+    <path android:fillColor="#120D24" android:pathData="M0,0h320v180h-320z"/>
+    <path android:fillColor="#2A1F5C" android:pathData="M250,-40a110,110 0,1 1,0 220a110,110 0,1 1,0 -220z"/>
+    <path android:fillColor="#4A1E46" android:pathData="M-20,120a80,80 0,1 1,0 160a80,80 0,1 1,0 -160z"/>
+    <path android:fillColor="#B9A8FF" android:pathData="M112,78h12v24h-12z"/>
+    <path android:fillColor="#FF7AB6" android:pathData="M132,62h12v56h-12z"/>
+    <path android:fillColor="#FFB36B" android:pathData="M152,50h12v80h-12z"/>
+    <path android:fillColor="#6BE3FF" android:pathData="M172,66h12v48h-12z"/>
+    <path android:fillColor="#B9A8FF" android:pathData="M192,80h12v20h-12z"/>
+</vector>

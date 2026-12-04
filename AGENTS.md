@@ -1,0 +1,150 @@
+# Wavelet: guide for AI coding agents
+
+Read this whole file before touching anything. It tells you what the app is, how it works,
+how to build it, and what is most likely to need fixing.
+
+## What Wavelet is
+
+A personal Android app (phones on Android 6.0+ and Android TV) that plays Spotify through the
+**official Spotify web player running in a hidden WebView**, with its own native "liquid glass"
+UI on top. Same idea as Spotifuck / SpotiDuck, but the user never sees the web page: they see
+native Compose screens (Home, Discover, Search, Library, Now playing, Settings) and the web
+player only produces audio.
+
+It is for personal sideloading only. It is not on the Play Store and is not affiliated with Spotify.
+
+## Status
+
+- All source is written but has **never been compiled**. The author machine had no JDK or
+  Android SDK. Expect a handful of compile errors (imports, small API signature mismatches).
+  Fix them with the smallest change that keeps the intended behavior.
+- No tests yet.
+
+## Build it (GitHub Codespaces or any Linux)
+
+```bash
+bash scripts/setup-android.sh      # Android SDK 35, build-tools 35.0.0, local.properties, gradle wrapper
+./gradlew assembleDebug            # APK -> app/build/outputs/apk/debug/app-debug.apk
+```
+
+The devcontainer (`.devcontainer/devcontainer.json`) installs JDK 17 + Gradle 8.11.1 and runs the
+setup script automatically. If the Codespace was opened without it, run the script yourself;
+it downloads Gradle if needed. JDK 17 or 21 both work.
+
+After the first successful build, commit the generated `gradlew`, `gradlew.bat` and
+`gradle/wrapper/*` so later builds don't need the script.
+
+Toolchain (pinned on purpose, known to work together):
+
+| Thing | Version |
+|---|---|
+| Android Gradle Plugin | 8.7.3 |
+| Gradle | 8.11.1 |
+| Kotlin + Compose compiler plugin | 2.1.0 |
+| Compose BOM | 2024.12.01 |
+| compileSdk / targetSdk | 35 |
+| minSdk | 23 (Android 6.0) |
+
+Don't upgrade these unless a build error forces it.
+
+## Product decisions already made (don't undo them)
+
+- **Platform spoof is always on and hidden from the user.** The WebView claims to be desktop
+  Chrome 140 on Linux (User-Agent in `Spoof.UA`, plus `navigator.platform`,
+  `navigator.userAgentData`, `maxTouchPoints` faked in `assets/wavelet.js`). This is the
+  SpotiDuck/Spotifuck trick that makes Spotify serve the full web player. There is
+  deliberately **no setting** for the engine or user agent.
+- **Ad blocker**: on by default, toggle in Settings.
+- **Dynamic color** (theme follows album art): on by default, toggle in Settings.
+- **Search history**: last 20 searches, stored locally, shown on the Search screen with per-item
+  remove and Clear.
+- **Login** is the `sp_dc` cookie. Phone: real Spotify login page in a WebView, or paste sp_dc.
+  TV: QR code (see below), or the login page on the TV.
+- Look: dark, translucent "liquid glass" surfaces over slowly drifting blurred color blobs,
+  floating pill tab bar, separate round search button, mini player. The HTML prototype in
+  `design/preview/` (open `index.html` in a browser) is the visual reference. Its "Player engine"
+  setting was dropped on purpose.
+
+## How it works
+
+```
+MainActivity (Compose)
+ ├─ HiddenPlayer: PlayerEngine's WebView, alpha 0, 1100x720dp, untouchable, unfocusable
+ │    loads https://open.spotify.com/ with Spoof.UA
+ │    assets/wavelet.js (document start) ──► JsBridge (@JavascriptInterface)
+ │        onToken(accessToken)  onDevice(deviceId)  onState(json)  onAdBlocked()  onLoggedOut()
+ ├─ PhoneShell / TvShell: native screens
+ │    data  ─► SpotifyApi (api.spotify.com/v1 with the captured web-player token)
+ │    play X ─► SpotifyApi.play(device_id = hidden player)   fallback: PlayerEngine.openAndPlay(uri)
+ │    pause/next/prev/shuffle/repeat ─► JS clicks inside the web player (__wv.*)
+ └─ PlaybackService: foreground service + MediaSession + media notification
+```
+
+Key files:
+
+| File | What it does |
+|---|---|
+| `app/src/main/assets/wavelet.js` | Linux spoof; hooks `fetch`/XHR to capture `Authorization: Bearer` token and the Connect device id; polls now-playing state every 500 ms; `window.__wv` controls; mutes/skips audio ads; detects logged-out player |
+| `web/PlayerEngine.kt` | Owns the single hidden WebView (process-lifetime, `MutableContextWrapper`), WebView settings, Widevine permission grant, request interception (backup token capture + ad blocking), renderer-crash recovery, `NowPlaying` state flow, `JsBridge` |
+| `web/AdBlock.kt` | Network half of the ad blocker: ad/tracker hosts and Spotify ad paths (`/ads/`, `/ad-logic/`, `/gabo-receiver-service/`) get an empty 204 |
+| `api/SpotifyApi.kt` | Web API calls (me, playlists, recently played, top artists/tracks, new releases, categories, search, playlist/album/artist tracks, play, seek, like). Retries on 401 (waits for refreshed token) and 429 |
+| `Prefs.kt` | `Prefs` (settings, history, sp_dc, StateFlows) and `Session` (read/write the sp_dc cookie via `CookieManager`; it's HttpOnly so page JS can't) |
+| `pair/Pairing.kt` | QR login: `PairServer` (TV, tiny HTTP server on port 8787), `PairClient` (phone), `Qr` (ZXing bitmap) |
+| `service/PlaybackService.kt` | Foreground service (`mediaPlayback` type), MediaSessionCompat, MediaStyle notification. Started by `WaveletApp` whenever playback starts |
+| `ui/MainViewModel.kt` | Navigation state, data loading (`Section<T>`), search with debounce, playback actions, settings actions, QR scan, toasts |
+| `ui/Theme.kt` | Colors, phone/TV `Dims`, `Modifier.glass`, `Modifier.focusRing` (TV focus), `AppBackground` blobs, dynamic colors from album art via Palette |
+| `ui/Components.kt` | Shared building blocks (Art, cards, rows, pills, chips, grids, toast, loading/error boxes) |
+| `ui/Screens.kt` | Home, Discover, Library, Search, Detail (playlist/album/artist), Settings. Shared by phone and TV |
+| `ui/PhoneShell.kt` | Phone chrome: floating tab bar, search orb, mini player, now-playing sheet, overlays |
+| `ui/TvShell.kt` | TV chrome: glass side rail, bottom player bar. D-pad driven, `focusRing` everywhere |
+| `ui/Login.kt` | Phone login card, TV QR login screen, Spotify login WebView |
+
+### QR login flow (TV)
+
+1. TV shows `TvLoginScreen`, which starts `PairServer` and draws a QR for
+   `http://<tv-lan-ip>:8787/pair?c=<6-char code>`.
+2. Phone (already logged in) → Settings › Log in a TV → Google code scanner
+   (`play-services-code-scanner`, no camera permission) → `PairClient` POSTs
+   `c=<code>&sp_dc=<cookie>` to the TV.
+3. A phone without the app can open the URL in its browser; the TV serves a page with a paste box.
+4. TV checks the code, calls `Session.applySpDc`, `Prefs.loggedIn` flips, UI switches to `TvShell`.
+
+Cleartext HTTP is allowed (`res/xml/network_security_config.xml`) only because of this LAN step.
+
+## Things most likely to need work
+
+1. **Compile errors** on first build. Fix minimally.
+2. **Spotify DOM selectors** in `wavelet.js` (`data-testid="control-button-playpause"`,
+   `control-button-skip-forward`, `control-button-skip-back`, `control-button-shuffle`,
+   `control-button-repeat`, `playback-position`, `playback-duration`, `context-item-link`,
+   `context-item-info-title`, `context-item-info-subtitles`, `now-playing-widget`, `login-button`,
+   `user-widget-link`, `play-button`, `action-bar-row`, and the ad markers). Spotify changes these.
+   Debug builds enable WebView remote debugging: on a device connected over adb, open
+   `chrome://inspect` on a desktop Chrome to see the hidden page and check selectors.
+3. **Web API endpoints** Spotify has restricted for third-party apps (recommendations, featured
+   playlists, categories, related artists). We use the web player's first-party token, which
+   usually still works, and every optional section degrades to empty instead of failing the screen.
+4. **Playback start**: `SpotifyApi.play` needs the hidden player's device id. If the API call fails,
+   `PlayerEngine.openAndPlay` navigates the hidden player to the item page and clicks its play button.
+5. **Old devices**: Android 6 phones and cheap TV boxes often have an old WebView or no Widevine.
+   The spoof gets past Spotify's browser check, but if the WebView is too old to run the web
+   player's JavaScript, or lacks Widevine, playback can't work. Tell the user to update
+   "Android System WebView" (or Chrome on Android 7-9) if possible.
+
+## Manual test checklist
+
+- Phone: log in via web page → Home loads with your name, playlists, recently played.
+- Tap a playlist → detail → Play → audio starts, mini player shows, notification appears.
+- Lock screen / notification controls work; playback continues with the app in background.
+- Search: type → results; press search on keyboard → saved in Recent searches; remove one; Clear.
+- Settings: ad blocker toggle (free account: ads are muted/skipped when on, shown when off);
+  dynamic color toggle (colors stop following the cover when off); Log out.
+- TV (emulator with Android TV image works): QR screen shows a code; phone scan logs the TV in;
+  rail navigation with D-pad; Back goes to Home; media keys on the remote control playback.
+
+## Conventions
+
+- Kotlin, Jetpack Compose, no DI framework, no navigation library (state lives in `MainViewModel`).
+- Keep `wavelet.js` ES2015: no optional chaining or `??` (old WebViews).
+- Don't add a user-agent/engine setting; the spoof stays hidden.
+- UI copy: sentence case, short, no exclamation marks.

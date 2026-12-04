@@ -1,0 +1,493 @@
+package dev.wavelet.app.ui
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Cookie
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.RemoveModerator
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.wavelet.app.BuildConfig
+import dev.wavelet.app.HistoryEntry
+import dev.wavelet.app.Prefs
+import dev.wavelet.app.Session
+import dev.wavelet.app.api.Item
+import dev.wavelet.app.api.Kind
+import dev.wavelet.app.ui.MainViewModel.Tab
+import dev.wavelet.app.web.NowPlaying
+import dev.wavelet.app.web.PlayerEngine
+
+// ---------------- Home ----------------
+
+@Composable
+fun HomeScreen(vm: MainViewModel, pad: PaddingValues) {
+    val s by vm.home.collectAsState()
+    val now by PlayerEngine.state.collectAsState()
+    val d = LocalDims.current
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = pad) {
+        item {
+            ScreenTitle(greeting(s.data?.name)) {
+                if (!d.tv) GlassButton(Icons.Rounded.Settings, "Settings") { vm.showSettings = true }
+            }
+        }
+        if (d.tv) item { TvHero(vm, now) }
+        sectionState(s, { vm.loadHome() }) { data ->
+            item {
+                val tiles = listOf(MainViewModel.LIKED) + data.playlists
+                QuickGrid(tiles.take(if (d.tv) 8 else 6), if (d.tv) 4 else 2) { vm.open(it) }
+            }
+            if (data.recent.isNotEmpty()) {
+                item { SectionTitle("Recently played") }
+                item { CardRow(data.recent) { vm.playList(data.recent, it) } }
+            }
+            if (data.artists.isNotEmpty()) {
+                item { SectionTitle("Your top artists") }
+                item { CardRow(data.artists) { vm.open(it) } }
+            }
+            if (data.playlists.size > 5) {
+                item { SectionTitle("Your playlists") }
+                item { CardRow(data.playlists) { vm.open(it) } }
+            }
+            if (data.top.isNotEmpty()) {
+                item { SectionTitle("On repeat") }
+                items(data.top.take(8)) { t -> ItemRow(t, active = t.id == now.trackId, onClick = { vm.playList(data.top, t) }) }
+            }
+        }
+    }
+}
+
+/** TV home: big now-playing panel at the top. */
+@Composable
+fun TvHero(vm: MainViewModel, now: NowPlaying) {
+    val d = LocalDims.current
+    val c = LocalColors.current
+    val focus = rememberInitialFocus(vm.detail == null)
+    val scale by animateFloatAsState(if (now.playing) 1f else 0.92f, label = "heroArt")
+    Row(Modifier.padding(horizontal = d.pad, vertical = 12.dp).height(230.dp), verticalAlignment = Alignment.CenterVertically) {
+        Art(
+            now.art,
+            Modifier.size(210.dp).graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
+            RoundedCornerShape(26.dp),
+        )
+        Spacer(Modifier.width(32.dp))
+        Column(Modifier.weight(1f)) {
+            val label = when {
+                now.ad -> "ADVERTISEMENT"
+                now.playing -> "NOW PLAYING"
+                now.hasTrack -> "PAUSED"
+                else -> "READY WHEN YOU ARE"
+            }
+            Text(label, color = if (now.ad) Amber else c.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+            Text(
+                if (now.hasTrack) (if (now.ad) "Advertisement" else now.title) else "Pick something to play",
+                fontSize = 40.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 44.sp,
+            )
+            if (now.hasTrack) Text(now.artist, fontSize = 18.sp, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(18.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Pill(
+                    if (now.playing) "Pause" else "Play",
+                    if (now.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    Modifier.initialFocus(focus),
+                    primary = true,
+                ) { PlayerEngine.toggle() }
+                Pill("Next", Icons.Rounded.SkipNext) { PlayerEngine.next() }
+                Pill(
+                    if (vm.liked) "Liked" else "Like",
+                    if (vm.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    tint = if (vm.liked) Pink else Color.White,
+                ) { vm.toggleLike() }
+            }
+        }
+    }
+}
+
+// ---------------- Discover ----------------
+
+@Composable
+fun DiscoverScreen(vm: MainViewModel, pad: PaddingValues) {
+    val s by vm.discover.collectAsState()
+    val d = LocalDims.current
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = pad) {
+        item { ScreenTitle("Discover") }
+        sectionState(s, { vm.loadDiscover() }) { data ->
+            val hero = data.releases.firstOrNull()
+            if (hero != null) item { Hero(hero, "New release") { vm.open(hero) } }
+            if (data.because.isNotEmpty()) {
+                item { SectionTitle("Because you like ${data.becauseArtist}") }
+                item { CardRow(data.because) { vm.playList(data.because, it) } }
+            }
+            if (data.releases.size > 1) {
+                item { SectionTitle("New releases") }
+                item { CardRow(data.releases.drop(1)) { vm.open(it) } }
+            }
+            if (data.categories.isNotEmpty()) {
+                item { SectionTitle("Moods and genres") }
+                item { MoodGrid(data.categories, if (d.tv) 4 else 2) { vm.searchFor(it.name) } }
+            }
+        }
+    }
+}
+
+// ---------------- Library ----------------
+
+@Composable
+fun LibraryScreen(vm: MainViewModel, pad: PaddingValues) {
+    val s by vm.library.collectAsState()
+    val d = LocalDims.current
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = pad) {
+        item { ScreenTitle("Your library") }
+        item {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = d.pad, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(LibFilter.entries) { f -> GlassChip(f.label, vm.libFilter == f) { vm.libFilter = f } }
+            }
+        }
+        sectionState(s, { vm.loadLibrary() }) { data ->
+            val list = when (vm.libFilter) {
+                LibFilter.PLAYLISTS -> listOf(MainViewModel.LIKED) + data.playlists
+                LibFilter.ALBUMS -> data.albums
+                LibFilter.ARTISTS -> data.artists
+            }
+            if (list.isEmpty()) {
+                item { MessageBox("No saved ${vm.libFilter.label.lowercase()}", "Save some on Spotify and they'll show up here.") }
+            }
+            items(list) { ItemRow(it, onClick = { vm.open(it) }) }
+        }
+    }
+}
+
+// ---------------- Search ----------------
+
+@Composable
+fun SearchScreen(vm: MainViewModel, pad: PaddingValues) {
+    val q by vm.query.collectAsState()
+    val r by vm.results.collectAsState()
+    val history by Prefs.history.collectAsState()
+    val discover by vm.discover.collectAsState()
+    val now by PlayerEngine.state.collectAsState()
+    val d = LocalDims.current
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = pad) {
+        item { ScreenTitle("Search") }
+        item { SearchField(q, vm::setQuery, vm::submitSearch) }
+        if (q.isBlank()) {
+            if (history.isEmpty()) {
+                item { MessageBox("Search for music", "Your past searches show up here.") }
+            } else {
+                item { SectionTitle("Recent searches", "Clear") { vm.clearHistory() } }
+                itemsIndexed(history) { i, e -> HistoryRow(e, onClick = { vm.openHistory(e) }, onRemove = { Prefs.removeHistory(i) }) }
+            }
+            val cats = discover.data?.categories.orEmpty()
+            if (cats.isNotEmpty()) {
+                item { SectionTitle("Browse all") }
+                item { MoodGrid(cats, if (d.tv) 4 else 2) { vm.searchFor(it.name) } }
+            }
+        } else {
+            val data = r.data
+            val error = r.error
+            when {
+                data == null && r.loading -> item { LoadingBox() }
+                data == null && error != null -> item { MessageBox("Search didn't work", error, "Try again") { vm.retrySearch() } }
+                data == null -> Unit
+                data.isEmpty -> item { MessageBox("No results for “$q”", "Check the spelling or try another word.") }
+                else -> {
+                    if (data.tracks.isNotEmpty()) {
+                        item { SectionTitle("Songs") }
+                        items(data.tracks) { t -> ItemRow(t, active = t.id == now.trackId, onClick = { vm.openFromSearch(t) }) }
+                    }
+                    if (data.artists.isNotEmpty()) {
+                        item { SectionTitle("Artists") }
+                        item { CardRow(data.artists) { vm.openFromSearch(it) } }
+                    }
+                    if (data.albums.isNotEmpty()) {
+                        item { SectionTitle("Albums") }
+                        item { CardRow(data.albums) { vm.openFromSearch(it) } }
+                    }
+                    if (data.playlists.isNotEmpty()) {
+                        item { SectionTitle("Playlists") }
+                        item { CardRow(data.playlists) { vm.openFromSearch(it) } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SearchField(value: String, onChange: (String) -> Unit, onSubmit: () -> Unit) {
+    val d = LocalDims.current
+    val c = LocalColors.current
+    val shape = RoundedCornerShape(50)
+    val keyboard = LocalSoftwareKeyboardController.current
+    BasicTextField(
+        value = value,
+        onValueChange = onChange,
+        singleLine = true,
+        textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
+        cursorBrush = SolidColor(c.accent),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = {
+            onSubmit()
+            keyboard?.hide()
+        }),
+        modifier = Modifier.padding(horizontal = d.pad, vertical = 8.dp).fillMaxWidth().focusRing(shape, 1.02f).glass(shape),
+        decorationBox = { inner ->
+            Row(Modifier.height(52.dp).padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Search, null, tint = Dim)
+                Spacer(Modifier.width(10.dp))
+                Box(Modifier.weight(1f)) {
+                    if (value.isEmpty()) Text("Songs, artists, or playlists", color = Faint, fontSize = 16.sp)
+                    inner()
+                }
+                if (value.isNotEmpty()) {
+                    Box(
+                        Modifier.size(36.dp).clip(CircleShape).clickable { onChange("") },
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Rounded.Close, "Clear search", tint = Dim, modifier = Modifier.size(18.dp)) }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+fun HistoryRow(e: HistoryEntry, onClick: () -> Unit, onRemove: () -> Unit) {
+    val d = LocalDims.current
+    val item = e.item ?: Item("q", "q:${e.query}", Kind.TRACK, e.query.orEmpty(), "Search", null)
+    ItemRow(
+        item,
+        onClick = onClick,
+        leading = if (e.item == null) {
+            {
+                Box(Modifier.size(d.row).glass(RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.History, null, tint = Dim)
+                }
+            }
+        } else null,
+        trailing = {
+            Box(
+                Modifier.size(40.dp).focusRing(CircleShape).clip(CircleShape).clickable(onClick = onRemove),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Rounded.Close, "Remove from history", tint = Faint, modifier = Modifier.size(18.dp)) }
+        },
+    )
+}
+
+// ---------------- Playlist / album / artist ----------------
+
+@Composable
+fun DetailScreen(vm: MainViewModel, item: Item, pad: PaddingValues) {
+    val s by vm.detailState.collectAsState()
+    val now by PlayerEngine.state.collectAsState()
+    val d = LocalDims.current
+    val focus = rememberInitialFocus(d.tv)
+    Box(Modifier.fillMaxSize()) {
+        AppBackground()
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = pad) {
+            item {
+                Row(Modifier.padding(horizontal = d.pad, vertical = 4.dp)) {
+                    GlassButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back") { vm.closeDetail() }
+                }
+            }
+            item {
+                Column(Modifier.fillMaxWidth().padding(horizontal = d.pad, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Art(item.image, Modifier.size(if (d.tv) 190.dp else 220.dp), if (item.round) CircleShape else RoundedCornerShape(22.dp))
+                    Spacer(Modifier.height(16.dp))
+                    Text(item.title, fontSize = 26.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(item.subtitle, fontSize = 14.sp, color = Dim, textAlign = TextAlign.Center, maxLines = 1)
+                    Spacer(Modifier.height(16.dp))
+                    Pill("Play", Icons.Rounded.PlayArrow, Modifier.initialFocus(focus), primary = true) {
+                        vm.playContext(item, s.data.orEmpty(), null)
+                    }
+                }
+            }
+            sectionState(s, { vm.reloadDetail() }) { tracks ->
+                if (tracks.isEmpty()) item { MessageBox("Nothing to play here", "This one has no songs Wavelet can show.") }
+                itemsIndexed(tracks) { i, t ->
+                    ItemRow(
+                        t,
+                        active = t.id == now.trackId,
+                        onClick = { vm.playContext(item, tracks, t) },
+                        leading = if (item.kind == Kind.ALBUM) {
+                            { Text("${i + 1}", Modifier.width(d.row), color = Dim, textAlign = TextAlign.Center) }
+                        } else null,
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ---------------- Settings ----------------
+
+@Composable
+fun SettingsScreen(vm: MainViewModel, pad: PaddingValues, onClose: (() -> Unit)?) {
+    val adblock by Prefs.adblock.collectAsState()
+    val dynamic by Prefs.dynamicColor.collectAsState()
+    val blocked by Prefs.blocked.collectAsState()
+    val history by Prefs.history.collectAsState()
+    val c = LocalColors.current
+    val d = LocalDims.current
+    val ctx = LocalContext.current
+    val cookieTail = Session.current()?.takeLast(4).orEmpty()
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = pad) {
+        item {
+            ScreenTitle("Settings") {
+                if (onClose != null) GlassButton(Icons.Rounded.Close, "Close", onClick = onClose)
+            }
+        }
+        item {
+            Group("Playback") {
+                SettingRow(
+                    Green, if (adblock) Icons.Rounded.Shield else Icons.Rounded.RemoveModerator, "Ad blocker",
+                    if (adblock) "$blocked audio ads skipped so far" else "Off · audio and banner ads will play",
+                    onClick = { vm.setAdblock(!adblock) },
+                ) { Toggle(adblock) }
+                SettingRow(
+                    Color(0xFFFF2D55), Icons.Rounded.Palette, "Dynamic color",
+                    if (dynamic) "Colors follow the album art" else "Off · fixed purple theme",
+                    onClick = { vm.setDynamicColor(!dynamic) },
+                ) { Toggle(dynamic) }
+            }
+        }
+        item {
+            Group("Search") {
+                SettingRow(
+                    Color(0xFFFF9F0A), Icons.Rounded.History, "Search history",
+                    "${history.size} saved · keeps the last 20",
+                    onClick = { vm.clearHistory() },
+                ) { Text("Clear", color = c.accent, fontWeight = FontWeight.Medium) }
+            }
+        }
+        if (!d.tv) {
+            item {
+                Group("Devices") {
+                    SettingRow(
+                        Color(0xFFAF52DE), Icons.Rounded.QrCodeScanner, "Log in a TV",
+                        "Scan the code on your TV's login screen",
+                        onClick = { vm.scanTv(ctx) },
+                    ) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Faint) }
+                }
+            }
+        }
+        item {
+            Group("Account") {
+                SettingRow(
+                    Color(0xFF8E8E93), Icons.Rounded.Cookie, "Session cookie",
+                    "sp_dc ••••$cookieTail · stored on this device only", onClick = null,
+                )
+                SettingRow(Color(0xFFFF453A), Icons.AutoMirrored.Rounded.Logout, "Log out", null, onClick = { vm.logout() }, danger = true)
+            }
+        }
+        item {
+            Text(
+                "Wavelet ${BuildConfig.VERSION_NAME} · not affiliated with Spotify",
+                Modifier.fillMaxWidth().padding(16.dp), color = Faint, fontSize = 12.sp, textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun Group(label: String, content: @Composable ColumnScope.() -> Unit) {
+    val d = LocalDims.current
+    Column(Modifier.padding(bottom = 18.dp)) {
+        Text(
+            label.uppercase(), Modifier.padding(start = d.pad + 14.dp, bottom = 8.dp, top = 8.dp),
+            color = Faint, fontSize = 12.sp, letterSpacing = 1.sp,
+        )
+        Column(Modifier.padding(horizontal = d.pad).fillMaxWidth().glass(RoundedCornerShape(24.dp)), content = content)
+    }
+}
+
+@Composable
+private fun SettingRow(
+    color: Color,
+    icon: ImageVector,
+    title: String,
+    sub: String?,
+    onClick: (() -> Unit)?,
+    danger: Boolean = false,
+    trailing: @Composable () -> Unit = {},
+) {
+    val shape = RoundedCornerShape(20.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.focusRing(shape, 1.01f).clip(shape).clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(color), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = Color.White, modifier = Modifier.size(18.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = if (danger) Color(0xFFFF7B7B) else Color.White)
+            if (sub != null) Text(sub, fontSize = 12.5.sp, color = Color.White.copy(alpha = 0.55f))
+        }
+        trailing()
+    }
+}
