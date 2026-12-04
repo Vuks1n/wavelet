@@ -1,27 +1,25 @@
 /*
- * Wavelet bridge for the hidden Spotify web player.
+ * Wavelet's script inside Spotify's pages.
  *
- * Injected at document start (WebViewCompat.addDocumentStartJavaScript) and again on page
- * finish as a fallback for old WebViews. Both halves are guarded so running twice is harmless.
+ * Injected at document start (WebViewCompat.addDocumentStartJavaScript) and again on page finish
+ * as a fallback for old WebViews. Both parts are guarded, so running twice is harmless.
  *
- * Part 1 (every *.spotify.com page, including the login WebView): pretend to be desktop
- *   Chrome on Linux, the same trick SpotiDuck/Spotifuck use so Spotify serves the full web
- *   player instead of the "open in app" page. The User-Agent string itself is set in Kotlin.
- * Part 2 (only the hidden player on open.spotify.com, top frame, when WaveletBridge exists):
- *   capture the web player's access token and device id, report now-playing state, expose
- *   playback controls, and mute/skip audio ads when the ad blocker is on.
+ * Part 1 (every *.spotify.com page): pretend to be desktop Chrome on Linux, so Spotify serves the
+ *   full web player and not the "get the app" page. The User-Agent and client hints are set in Kotlin.
+ * Part 2 (only open.spotify.com, top frame, when the WaveletBridge object exists): find the web
+ *   player's own services (player, library, GraphQL client...) and offer them to Kotlin:
+ *     Kotlin -> page:  __wv.call(id, name, args)      answered with WaveletBridge.onCall(id, ok, json)
+ *     page -> Kotlin:  WaveletBridge.onBoot / onState / onAdBlocked / onLog / saveOps
+ *   Nothing here clicks buttons or reads the page's layout: the page can be 1 pixel big.
  *
- * Keep this file ES2015 (no optional chaining, no ??) so it parses on old WebViews.
+ * Every data call returns the same simple shapes (see entity()), so Kotlin never has to know
+ * Spotify's response layouts. All of this was tested against the live web player in a desktop
+ * browser; see AGENTS.md ("Testing wavelet.js").
+ *
+ * Keep this file ES2015 (no optional chaining, no ??, no async/await) so old WebViews can parse it.
  */
 (function () {
   'use strict';
-
-  var CHROME = '140';
-  var BRANDS = [
-    { brand: 'Chromium', version: CHROME },
-    { brand: 'Google Chrome', version: CHROME },
-    { brand: 'Not=A?Brand', version: '24' }
-  ];
 
   // ---------- Part 1: platform spoof ----------
   if (!window.__wvSpoofed) {
@@ -34,37 +32,52 @@
       def(N, 'platform', 'Linux x86_64');
       def(N, 'maxTouchPoints', 0);
       def(N, 'vendor', 'Google Inc.');
-      var full = [
-        { brand: 'Chromium', version: CHROME + '.0.0.0' },
-        { brand: 'Google Chrome', version: CHROME + '.0.0.0' },
-        { brand: 'Not=A?Brand', version: '24.0.0.0' }
-      ];
-      def(N, 'userAgentData', {
-        brands: BRANDS,
-        mobile: false,
-        platform: 'Linux',
-        getHighEntropyValues: function () {
-          return Promise.resolve({
-            brands: BRANDS, fullVersionList: full, mobile: false, model: '',
-            platform: 'Linux', platformVersion: '6.8.0', architecture: 'x86', bitness: '64',
-            uaFullVersion: CHROME + '.0.0.0', wow64: false
-          });
-        },
-        toJSON: function () { return { brands: BRANDS, mobile: false, platform: 'Linux' }; }
-      });
+      // Kotlin sets the real client hints when the WebView supports it. Only fake them here when it couldn't.
+      var real = null;
+      try { real = navigator.userAgentData; } catch (e) {}
+      if (!real || real.mobile || real.platform !== 'Linux') {
+        var cm = /Chrome\/(\d+)/.exec(navigator.userAgent);
+        var CHROME = cm ? cm[1] : '140';
+        var BRANDS = [
+          { brand: 'Chromium', version: CHROME },
+          { brand: 'Google Chrome', version: CHROME },
+          { brand: 'Not=A?Brand', version: '24' }
+        ];
+        var FULL = [
+          { brand: 'Chromium', version: CHROME + '.0.0.0' },
+          { brand: 'Google Chrome', version: CHROME + '.0.0.0' },
+          { brand: 'Not=A?Brand', version: '24.0.0.0' }
+        ];
+        def(N, 'userAgentData', {
+          brands: BRANDS,
+          mobile: false,
+          platform: 'Linux',
+          getHighEntropyValues: function () {
+            return Promise.resolve({
+              brands: BRANDS, fullVersionList: FULL, mobile: false, model: '',
+              platform: 'Linux', platformVersion: '6.8.0', architecture: 'x86', bitness: '64',
+              uaFullVersion: CHROME + '.0.0.0', wow64: false
+            });
+          },
+          toJSON: function () { return { brands: BRANDS, mobile: false, platform: 'Linux' }; }
+        });
+      }
     }
   }
 
-  // ---------- Part 2: player bridge ----------
+  // ---------- Part 2: bridge to the web player ----------
   var B = window.WaveletBridge;
   if (!B || window.__wvInit || window.top !== window || location.hostname !== 'open.spotify.com') return;
   window.__wvInit = true;
 
-  function q(sel) { return document.querySelector(sel); }
   function safe(fn) { try { return fn(); } catch (e) { return undefined; } }
+  function errText(e) { return String((e && (e.message || e.reason)) || e).slice(0, 240); }
+  function log(msg) { safe(function () { B.onLog(String(msg).slice(0, 400)); }); }
+  function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function list(v) { return Array.isArray(v) ? v : []; }
 
-  // The player page is never on screen, and Chromium slows timers and rendering of hidden pages.
-  // Tell the page it is always visible and focused so playback and our 500 ms poll keep their pace.
+  // The page is never on screen, and Chromium slows down the timers of pages it thinks are hidden.
+  // Tell the page it is always visible and focused.
   safe(function () {
     var D = Document.prototype;
     Object.defineProperty(D, 'hidden', { configurable: true, get: function () { return false; } });
@@ -75,22 +88,35 @@
     window.addEventListener('visibilitychange', stop, true);
   });
 
-  // ---------- The web player's own services ----------
-  // The web player keeps its player, library, ad managers and GraphQL client in a service registry
-  // that it passes down through a React context. Finding that registry lets Wavelet drive the real
-  // player (start any song of any list, seek, like) without the rate-limited Web API or button clicks.
-  // Everything below falls back to clicking the page's buttons when the registry can't be found.
+  // Remember the elements Spotify plays audio through (they are not always in the document).
+  var mediaEls = [];
+  var origPlay = HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play = function () {
+    if (mediaEls.indexOf(this) < 0) mediaEls.push(this);
+    return origPlay.apply(this, arguments);
+  };
+  function allMedia() {
+    var out = Array.prototype.slice.call(document.querySelectorAll('audio,video'));
+    mediaEls.forEach(function (m) { if (out.indexOf(m) < 0) out.push(m); });
+    return out;
+  }
+
+  // ---------- The web player's services ----------
+  // The web player keeps its player, library, ad managers, GraphQL client and so on in a service
+  // registry that it hands down through a React context. We find that context value by walking the
+  // React tree from #main, then look services up by name.
   var svc = null;
+  var anonymous = null;
 
   function findPlatform() {
     var root = document.getElementById('main') || document.body;
     if (!root) return null;
-    var els = [root].concat(Array.prototype.slice.call(root.querySelectorAll('div'), 0, 300));
+    var els = [root].concat(Array.prototype.slice.call(root.querySelectorAll('*'), 0, 400));
     for (var i = 0; i < els.length; i++) {
       var keys = Object.keys(els[i]), key = null;
       for (var j = 0; j < keys.length; j++) if (keys[j].indexOf('__reactContainer$') === 0) { key = keys[j]; break; }
       if (!key) continue;
-      var stack = [els[i][key]], budget = 30000;
+      var stack = [els[i][key]], budget = 50000;
       while (stack.length && budget-- > 0) {
         var f = stack.pop();
         if (!f) continue;
@@ -113,479 +139,558 @@
     var player = get('PlayerAPI');
     if (!player || typeof player.getState !== 'function') return null;
     return {
+      platform: platform,
       player: player,
       library: get('LibraryAPI'),
-      ads: get('AdManagers'),
+      token: get('TokenProvider'),
+      transfer: get('ConnectTransferAPI'),
+      likedUri: get('LibraryLikedSongsUri'),
       gql: safe(function () { return platform.getGraphQLLoader(); }),
-      history: safe(function () { return platform.getHistory(); }),
-      adsOff: false
+      history: safe(function () { return platform.getHistory(); })
     };
   }
 
-  // Ad blocker, player side: switch off the page's own audio ad managers. Their enable() is replaced on
-  // the instance so the page can't switch them back on. Ads Spotify's server still puts in the queue
-  // are muted and skipped in tick().
-  function adsOff() {
-    if (!svc || svc.adsOff || !wv.adblock) return;
-    var audio = safe(function () { return svc.ads && svc.ads.audio; });
-    if (!audio) return;
-    [audio, audio.inStreamApi].forEach(function (mgr) {
-      if (!mgr) return;
-      safe(function () { if (typeof mgr.disable === 'function') mgr.disable(); });
-      safe(function () {
-        Object.defineProperty(mgr, 'enable', { value: function () { return false; }, configurable: true, writable: true });
-      });
-      safe(function () { if ('enabled' in mgr) mgr.enabled = false; });
+  // ---------- GraphQL operations ----------
+  // Spotify's GraphQL API only accepts queries it already knows, named by a hash that changes when
+  // Spotify ships a new web player. Hashes come from, best first: the web player's own JS files
+  // (read once per Spotify build and cached by Kotlin), then the cache of an older build, then SEED.
+  var SEED = {
+    home: 'e8cedfc1aa7cc8bad7a83a3f39456164fbca7eb92dd626640a5910991ec898c0',
+    libraryV3: '83c39c86ce0bd2f045ba068154ef1bf7a75483951fa1c7f1bf28a77b9540f38c',
+    searchDesktop: 'dd4baf2c2759133c5422531bda654eadd8363589991778e0496abb8b9d9a40bc',
+    fetchPlaylist: '9d10e82a075b6d371a5a8161fc8b1b802ca55971d52bb79d127a0251a432c57e',
+    getAlbum: '0b6ce3511e1b02e4a40fa95440f992acbe85080eb308af9194322d708fc1914f',
+    queryArtistOverview: 'eafb1620d783ece118e72fbfede2b0064483e029d3c1aafafa1c2de0e25a89e7',
+    fetchLibraryTracks: '087278b20b743578a6262c2b0b4bcd20d879c503cc359a2285baf083ef944240',
+    browseAll: 'dbd8b55e09a58afc52eab438bc228ba28fd72ac2f2148c6c26354980e4579001'
+  };
+  var ops = {};
+  var OP_RE = /"([A-Za-z][A-Za-z0-9_]*)","(?:query|mutation)","([0-9a-f]{64})"/g;
+  var STALE = /Fallback query|PersistedQuery|unknown operation/i;
+
+  function b64json(id) {
+    return safe(function () { return JSON.parse(atob(document.getElementById(id).textContent)); }) || {};
+  }
+  function buildId() { return b64json('appServerConfig').buildVersion || (svc && svc.platform.version) || ''; }
+
+  function scan(urls) {
+    var found = 0;
+    return Promise.all(urls.map(function (u) {
+      return fetch(u).then(function (r) { return r.text(); }).then(function (t) {
+        var m;
+        OP_RE.lastIndex = 0;
+        while ((m = OP_RE.exec(t))) { ops[m[1]] = m[2]; found++; }
+      }).catch(function () {});
+    })).then(function () {
+      log('operations read from ' + urls.length + ' files: ' + found);
+      if (found) safe(function () { B.saveOps(JSON.stringify({ build: buildId(), ops: ops })); });
     });
-    svc.adsOff = true;
+  }
+  // The files that define the operations Wavelet uses today.
+  function lightUrls() {
+    var cdn = b64json('__CDN_FILE_URLS__'), urls = [];
+    ['build/web-player/web-player.js', 'build/web-player/xpui-routes-search.js'].forEach(function (k) {
+      if (cdn[k]) urls.push(cdn[k]);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('script[src]'), function (s) {
+      if (/\/web-player\/[^/]*\.js/.test(s.src) && urls.indexOf(s.src) < 0) urls.push(s.src);
+    });
+    return urls;
+  }
+  // Every file of the web player (about 27 MB): only when an operation moved somewhere else.
+  function deepUrls() {
+    var cdn = b64json('__CDN_FILE_URLS__'), urls = [];
+    Object.keys(cdn).forEach(function (k) {
+      var u = cdn[k];
+      if (typeof u === 'string' && /\/web-player\/[^/]*\.js$/.test(u) && urls.indexOf(u) < 0) urls.push(u);
+    });
+    return urls;
+  }
+  var lightDone = null, deepDone = null;
+  function light() { return lightDone || (lightDone = scan(lightUrls())); }
+  function deep() { return deepDone || (deepDone = scan(deepUrls())); }
+
+  function runOp(name, vars) {
+    var hash = ops[name];
+    if (!hash) return Promise.reject(new Error('unknown operation ' + name));
+    if (!svc || typeof svc.gql !== 'function') return Promise.reject(new Error('no GraphQL client'));
+    var def = { name: name, operation: 'query', sha256Hash: hash, value: null };
+    return Promise.resolve(svc.gql(def, vars)).then(function (r) {
+      if (!r || !r.data) {
+        var first = r && r.errors && r.errors[0];
+        throw new Error(name + ': ' + ((first && first.message) || 'no data'));
+      }
+      return r.data;
+    });
+  }
+  /** Runs a query and returns its `data`. A hash Spotify no longer knows is looked up again, once. */
+  function gql(name, vars) {
+    var used = ops[name];
+    return runOp(name, vars).catch(function (e) {
+      if (!STALE.test(errText(e))) throw e;
+      return light().then(function () {
+        if (ops[name] && ops[name] !== used) return runOp(name, vars);
+        return deep().then(function () {
+          if (ops[name] && ops[name] !== used) return runOp(name, vars);
+          throw e;
+        });
+      });
+    });
   }
 
-  function biggest(images) {
-    if (!images || !images.length) return '';
-    var best = images[0];
-    for (var i = 1; i < images.length; i++) if ((images[i].width || 0) > (best.width || 0)) best = images[i];
-    return best.url || '';
+  // ---------- Turning Spotify's answers into simple items ----------
+  // An item is {id, uri, kind: TRACK|ALBUM|ARTIST|PLAYLIST, title, subtitle, image}.
+  var URI_RE = /^spotify:(track|album|artist|playlist):([A-Za-z0-9]+)$/;
+  var KINDS = { track: 'TRACK', album: 'ALBUM', artist: 'ARTIST', playlist: 'PLAYLIST' };
+  var IMAGE_KEYS = ['coverArt', 'albumOfTrack', 'visuals', 'avatarImage', 'avatar', 'images', 'image', 'artwork', 'items', 'data'];
+
+  function label(v) {
+    if (typeof v === 'string') return v.trim() ? v : '';
+    if (v && typeof v === 'object') {
+      var keys = ['transformedLabel', 'text', 'translatedBaseText', 'name'];
+      for (var i = 0; i < keys.length; i++) if (typeof v[keys[i]] === 'string' && v[keys[i]].trim()) return v[keys[i]];
+    }
+    return '';
   }
 
+  function httpImage(url) {
+    if (typeof url !== 'string') return '';
+    if (url.indexOf('http') === 0) return url;
+    if (url.indexOf('spotify:image:') === 0) return 'https://i.scdn.co/image/' + url.substring(14);
+    return '';
+  }
+
+  /** The cover nearest to this node: about 300 px when there is a choice. */
+  function image(node, depth) {
+    if (!node || typeof node !== 'object') return '';
+    if (Array.isArray(node.sources) && node.sources.length) {
+      var best = null, bestW = -1;
+      node.sources.forEach(function (s) {
+        var url = httpImage(s && s.url), w = (s && s.width) || 0;
+        if (url && (best === null || (w > bestW && w <= 640))) { best = url; bestW = w; }
+      });
+      if (best) return best;
+    }
+    var own = httpImage(node.url);
+    if (own) return own;
+    if (!depth) return '';
+    for (var i = 0; i < IMAGE_KEYS.length; i++) {
+      var v = node[IMAGE_KEYS[i]], found = '';
+      if (Array.isArray(v)) found = image(v[0], depth - 1);
+      else if (v && typeof v === 'object') found = image(v, depth - 1);
+      if (found) return found;
+    }
+    return '';
+  }
+
+  function names(v) {
+    var arr = Array.isArray(v) ? v : (v && Array.isArray(v.items) ? v.items : []);
+    var out = [];
+    arr.forEach(function (o) {
+      if (!o) return;
+      var n = label(o.profile && o.profile.name) || label(o.name) ||
+        (o.data ? (label(o.data.profile && o.data.profile.name) || label(o.data.name)) : '');
+      if (n) out.push(n);
+    });
+    return out;
+  }
+
+  /** One JSON node as an item, or null if it isn't a song, album, artist or playlist. */
+  function entity(node) {
+    var uri = node.uri || node._uri;
+    var m = typeof uri === 'string' ? URI_RE.exec(uri) : null;
+    if (!m) return null;
+    var f = (node.name || node.profile) ? node : (node.data && typeof node.data === 'object' ? node.data : node);
+    var title = label(f.name) || label(f.profile && f.profile.name);
+    if (!title) return null;
+    var kind = KINDS[m[1]], artists = names(f.artists), subtitle;
+    if (kind === 'TRACK') subtitle = artists.join(', ');
+    else if (kind === 'ALBUM') {
+      var t = String(f.type || '').toUpperCase();
+      var word = t === 'SINGLE' ? 'Single' : t === 'EP' ? 'EP' : t === 'COMPILATION' ? 'Compilation' : 'Album';
+      subtitle = artists.length ? word + ' · ' + artists.join(', ') : word;
+    } else if (kind === 'ARTIST') subtitle = 'Artist';
+    else {
+      var owner = label(f.ownerV2 && f.ownerV2.data && f.ownerV2.data.name) || label(f.owner && f.owner.name);
+      subtitle = owner ? 'Playlist · ' + owner : 'Playlist';
+    }
+    return { id: m[2], uri: uri, kind: kind, title: title, subtitle: subtitle, image: image(f, 4) };
+  }
+
+  /** Every item under `root`, in order, without duplicates. Does not look inside an item. */
+  function items(root, skipUri) {
+    var out = [], seen = {};
+    (function walk(node, depth) {
+      if (!node || typeof node !== 'object' || depth > 14) return;
+      if (Array.isArray(node)) { for (var i = 0; i < node.length; i++) walk(node[i], depth + 1); return; }
+      var uri = node.uri || node._uri;
+      if (!(skipUri && uri === skipUri)) {
+        var e = entity(node);
+        if (e) { if (!seen[e.uri]) { seen[e.uri] = true; out.push(e); } return; }
+      }
+      for (var k in node) if (k !== 'extractedColors') walk(node[k], depth + 1);
+    })(root, 0);
+    return out;
+  }
+  function only(arr, kind) { return arr.filter(function (i) { return i.kind === kind; }); }
+  function at(o, path) {
+    var parts = path.split('.');
+    for (var i = 0; i < parts.length && o != null; i++) o = o[parts[i]];
+    return o == null ? null : o;
+  }
+
+  // ---------- What Kotlin can ask for ----------
+  var TRANSIENT = /No such device|not ready|local player is disabled/i;
+
+  function likedSongsUri() {
+    return (svc && typeof svc.likedUri === 'string' && svc.likedUri) || 'spotify:collection:tracks';
+  }
+
+  /** Can this WebView play Spotify's protected audio (Widevine)? Asks the player itself when it can. */
+  function drmProbe() {
+    var bad = function (e) { return { ok: false, error: errText(e) }; };
+    if (svc && typeof svc.player.canPlayEncryptedContent === 'function') {
+      return Promise.resolve().then(function () { return svc.player.canPlayEncryptedContent(); }).then(function (v) {
+        return v === false ? { ok: false, error: 'the player cannot play protected audio here' } : { ok: true, error: '' };
+      }, bad);
+    }
+    if (!navigator.requestMediaKeySystemAccess) return Promise.resolve(bad('this WebView has no DRM support (EME)'));
+    return navigator.requestMediaKeySystemAccess('com.widevine.alpha', [{
+      initDataTypes: ['cenc'],
+      audioCapabilities: [{ contentType: 'audio/mp4; codecs="mp4a.40.2"' }]
+    }]).then(function () { return { ok: true, error: '' }; }, bad);
+  }
+
+  /** Waits until the player really plays (state says playing and the audio clock moves). */
+  function started(ms) {
+    var t0 = Date.now(), lastTime = -1, moved = false;
+    return new Promise(function (resolve) {
+      (function look() {
+        var st = safe(function () { return svc.player.getState(); });
+        var playing = !!(st && st.item && !st.isPaused);
+        var clock = 0;
+        allMedia().forEach(function (m) { if (!m.paused) clock = Math.max(clock, m.currentTime || 0); });
+        if (lastTime >= 0 && clock > lastTime) moved = true;
+        lastTime = clock;
+        if (playing && moved) { resolve({ started: true }); return; }
+        if (Date.now() - t0 > ms) {
+          drmProbe().then(function (drm) {
+            resolve({
+              started: false, playing: playing, buffering: !!(st && st.isBuffering), ad: isAdItem(st && st.item),
+              media: allMedia().length, drm: drm
+            });
+          });
+          return;
+        }
+        setTimeout(look, 300);
+      })();
+    });
+  }
+
+  var api = {
+    status: function () {
+      var st = safe(function () { return svc.player.getState(); });
+      return drmProbe().then(function (drm) {
+        return {
+          anonymous: anonymous, version: svc.platform.version, build: buildId(), path: location.pathname,
+          operations: Object.keys(ops).length, track: (st && st.item && st.item.name) || '',
+          paused: st ? !!st.isPaused : null, media: allMedia().length, drm: drm
+        };
+      });
+    },
+
+    home: function (a) {
+      return gql('home', {
+        timeZone: a.timeZone || 'UTC', sp_t: '', facet: '', sectionItemsLimit: 12,
+        homeEndUserIntegration: 'INTEGRATION_WEB_PLAYER', includeEpisodeContentRatingsV2: true,
+        includeHomeChapterVideoCards: false
+      }).then(function (d) {
+        // Spotify sends some rows as many one-item sections with the same title: put those back together.
+        var shelves = [], byTitle = {};
+        list(at(d, 'home.sectionContainer.sections.items')).forEach(function (s) {
+          var title = label(s && s.data && s.data.title);
+          var found = items(s && s.sectionItems).filter(function (i) { return i.image || i.kind === 'TRACK'; });
+          if (!found.length) return;
+          var shelf = byTitle[title];
+          if (!shelf) { shelf = byTitle[title] = { title: title, items: [] }; shelves.push(shelf); }
+          found.forEach(function (i) {
+            if (!shelf.items.some(function (x) { return x.uri === i.uri; })) shelf.items.push(i);
+          });
+        });
+        var more = { title: 'More for you', items: [] };
+        shelves = shelves.filter(function (sh) {
+          if (sh.title === '' || sh.items.length > 1) return true;
+          more.items.push(sh.items[0]);
+          return false;
+        });
+        if (more.items.length > 1) shelves.push(more);
+        return { greeting: label(at(d, 'home.greeting')), shelves: shelves };
+      });
+    },
+
+    browse: function () {
+      return gql('browseAll', {
+        pagePagination: { offset: 0, limit: 10 }, sectionPagination: { offset: 0, limit: 99 },
+        browseEndUserIntegration: 'INTEGRATION_WEB_PLAYER'
+      }).then(function (d) {
+        var out = [], seen = {};
+        list(at(d, 'browseStart.sections.items')).forEach(function (s) {
+          list(at(s, 'sectionItems.items')).forEach(function (it) {
+            var card = at(it, 'content.data.data.cardRepresentation') || at(it, 'content.data.cardRepresentation');
+            var name = card && label(card.title);
+            if (!name || !it.uri || seen[it.uri]) return;
+            seen[it.uri] = true;
+            out.push({ id: it.uri, name: name, image: image(card.artwork, 2), color: at(card, 'backgroundColor.hex') || '' });
+          });
+        });
+        return { categories: out };
+      });
+    },
+
+    library: function () {
+      return gql('libraryV3', {
+        filters: [], order: null, textFilter: '',
+        features: ['LIKED_SONGS', 'YOUR_EPISODES_V2', 'PRERELEASES', 'PRERELEASES_V2', 'CLIPS', 'EVENTS'],
+        limit: 300, offset: 0, flatten: true, expandedFolders: [], folderUri: null, includeFoldersWhenFlattening: false
+      }).then(function (d) {
+        var all = items(at(d, 'me.libraryV3'));
+        return { playlists: only(all, 'PLAYLIST'), albums: only(all, 'ALBUM'), artists: only(all, 'ARTIST') };
+      });
+    },
+
+    search: function (a) {
+      return gql('searchDesktop', {
+        searchTerm: a.q, offset: 0, limit: 10, numberOfTopResults: 5, includeAudiobooks: false,
+        includeAuthors: false, includePreReleases: false, includeAlbumPreReleases: false,
+        includeEpisodeContentRatingsV2: true, includeArtistHasConcertsField: false, includeLocalConcertsField: false
+      }).then(function (d) {
+        var s = d.searchV2 || {};
+        return {
+          tracks: only(items(s.tracksV2), 'TRACK'), artists: only(items(s.artists), 'ARTIST'),
+          albums: only(items(s.albumsV2), 'ALBUM'), playlists: only(items(s.playlists), 'PLAYLIST')
+        };
+      });
+    },
+
+    /** The songs of a playlist, album, artist (top songs) or Liked songs. */
+    tracks: function (a) {
+      var uri = a.uri, kind = (URI_RE.exec(uri) || [])[1], req, cover = '';
+      if (kind === 'playlist') {
+        req = gql('fetchPlaylist', {
+          uri: uri, offset: 0, limit: 200, enableWatchFeedEntrypoint: false, includeEpisodeContentRatingsV2: true
+        }).then(function (d) { return at(d, 'playlistV2.content'); });
+      } else if (kind === 'album') {
+        req = gql('getAlbum', { uri: uri, locale: '', offset: 0, limit: 100 }).then(function (d) {
+          cover = image(at(d, 'albumUnion.coverArt'), 1);
+          return at(d, 'albumUnion.tracksV2');
+        });
+      } else if (kind === 'artist') {
+        req = gql('queryArtistOverview', { uri: uri, locale: '', preReleaseV2: false }).then(function (d) {
+          return at(d, 'artistUnion.discography.topTracks');
+        });
+      } else {
+        req = gql('fetchLibraryTracks', { offset: 0, limit: 200 }).then(function (d) { return at(d, 'me.library.tracks'); });
+      }
+      return req.then(function (root) {
+        var found = only(items(root), 'TRACK');
+        found.forEach(function (t) { if (!t.image && cover) t.image = cover; });
+        return { items: found };
+      });
+    },
+
+    /** {context: uri of a list or of a song, track: uri of the song to start at inside the list} */
+    play: function (a) {
+      var context = a.context === 'spotify:collection:tracks' ? likedSongsUri() : a.context;
+      var extra = a.track && a.track !== context ? { skipTo: { uri: a.track } } : {};
+      var once = function () { return Promise.resolve(svc.player.play({ uri: context }, {}, extra)); };
+      var attempt = function (n) {
+        return once().catch(function (e) {
+          // A page that just loaded says "ready" a moment before Spotify knows its device.
+          if (n < 3 && TRANSIENT.test(errText(e))) return wait(700 * (n + 1)).then(function () { return attempt(n + 1); });
+          throw e;
+        });
+      };
+      // Spotify refuses every play request while an ad is the current item: let tick() rush it out first.
+      var adGone = function (left) {
+        var st = safe(function () { return svc.player.getState(); });
+        if (!isAdItem(st && st.item) || left <= 0) return Promise.resolve();
+        return wait(500).then(function () { return adGone(left - 500); });
+      };
+      return adGone(12000).then(function () { return attempt(0); }).catch(function (e) {
+        log('play refused (' + errText(e) + '): taking playback to this device and asking again');
+        var pull = svc.transfer && typeof svc.transfer.pullToLocalDevice === 'function'
+          ? Promise.resolve(svc.transfer.pullToLocalDevice({})).catch(function () {}) : Promise.resolve();
+        return pull.then(function () { return wait(1200); }).then(once);
+      }).then(function () { return started(10000); });
+    },
+
+    seek: function (a) { return Promise.resolve(svc.player.seekTo(a.ms)).then(function () { return true; }); },
+
+    like: function (a) {
+      var p = a.on ? svc.library.add({ uris: [a.uri] }) : svc.library.remove({ uris: [a.uri] });
+      return Promise.resolve(p).then(function () {
+        if (a.uri === likedUri) likedVal = a.on ? 1 : 0;
+        safe(tick);
+        return true;
+      });
+    }
+  };
+
+  var readyResolve, whenReady = new Promise(function (r) { readyResolve = r; });
+
+  var wv = window.__wv = {
+    adblock: safe(function () { return B.adblockEnabled(); }) !== false,
+    api: api,
+    /** Answers with WaveletBridge.onCall(id, ok, json or error text). Waits for the player to be ready. */
+    call: function (id, name, a) {
+      var done = function (ok, v) {
+        safe(function () { B.onCall(id, ok, ok ? JSON.stringify(v === undefined ? null : v) : errText(v)); });
+      };
+      whenReady.then(function () {
+        if (typeof api[name] !== 'function') throw new Error('unknown call ' + name);
+        return api[name](a || {});
+      }).then(function (v) { done(true, v); }, function (e) { done(false, e); });
+    },
+    toggle: function () {
+      if (!svc) return;
+      var st = svc.player.getState();
+      if (st && st.isPaused) svc.player.resume(); else svc.player.pause();
+    },
+    play: function () { if (svc) svc.player.resume(); },
+    pause: function () { if (svc) svc.player.pause(); },
+    next: function () { if (svc) svc.player.skipToNext(); },
+    prev: function () { if (svc) svc.player.skipToPrevious(); },
+    shuffle: function () { if (svc) svc.player.setShuffle(!svc.player.getState().shuffle); },
+    // 0 off, 1 the whole list, 2 one song
+    repeat: function () { if (svc) svc.player.setRepeat(((svc.player.getState().repeat || 0) + 1) % 3); }
+  };
+
+  // ---------- Ads ----------
+  // A free account gets audio ads from Spotify's server as ordinary items in the queue. Refusing
+  // their requests or files does not remove them: the ad then stays the current item for good and
+  // Spotify refuses every play and skip. So an ad is allowed to load, and tick() plays it silently
+  // at 16 times the speed, which ends it in a second or two and lets the next song start.
   function isAdItem(it) {
     return !!it && (it.type === 'ad' || /^spotify:ad:/.test(it.uri || '') || it.provider === 'ad' || !!it.advertiser ||
       !!(it.metadata && (it.metadata.is_advertisement === true || it.metadata.is_advertisement === 'true' || it.metadata.ad_id)));
   }
 
-  // Saved-in-library flag for the current song, asked once per song.
+  // ---------- Now playing ----------
   var likedUri = '', likedVal = -1;
   function checkLiked(uri) {
-    if (!svc || !svc.library || uri === likedUri) return;
+    if (uri === likedUri) return;
     likedUri = uri;
     likedVal = -1;
-    if (!/^spotify:track:/.test(uri)) return;
+    if (!svc.library || !/^spotify:track:/.test(uri)) return;
     safe(function () {
       Promise.resolve(svc.library.contains(uri)).then(function (r) {
-        if (likedUri === uri) likedVal = (Array.isArray(r) ? r[0] : r) ? 1 : 0;
+        if (likedUri !== uri) return;
+        likedVal = (Array.isArray(r) ? r[0] : r) ? 1 : 0;
+        safe(tick);
       }).catch(function () {});
     });
   }
 
-  /** Now-playing state from the player service, in the same shape tick() sends. */
-  function playerState() {
-    var st = safe(function () { return svc.player.getState(); });
-    if (!st) return null;
+  function cover(it) {
+    var imgs = list(it.images).concat(list(it.album && it.album.images)), best = '', bestW = -1;
+    imgs.forEach(function (im) {
+      var url = httpImage(im && im.url), w = (im && im.width) || 0;
+      if (url && (best === '' || w > bestW)) { best = url; bestW = w; }
+    });
+    return best;
+  }
+
+  var adActive = false, rushed = false, lastState = '';
+  function tick() {
+    if (!svc) return;
+    var st = safe(function () { return svc.player.getState(); }) || {};
     var it = st.item || {};
+    var ad = isAdItem(it);
+
+    if (ad && wv.adblock) {
+      allMedia().forEach(function (m) {
+        m.muted = true;
+        safe(function () { m.playbackRate = 16; });
+      });
+      rushed = true;
+      if (!adActive) {
+        adActive = true;
+        log('audio ad: playing it silently at 16x');
+        safe(function () { B.onAdBlocked(); });
+      }
+    } else {
+      if (rushed) {
+        allMedia().forEach(function (m) {
+          m.muted = false;
+          safe(function () { m.playbackRate = 1; });
+        });
+        rushed = false;
+      }
+      if (!ad) adActive = false;
+    }
+
     var durMs = st.duration || (it.duration && it.duration.milliseconds) || 0;
     var posMs = st.positionAsOfTimestamp || 0;
     if (!st.isPaused && st.timestamp) posMs += (Date.now() - st.timestamp) * (st.speed || 1);
     posMs = Math.max(0, durMs ? Math.min(posMs, durMs) : posMs);
     var id = /^spotify:track:([A-Za-z0-9]+)/.exec(it.uri || '');
     checkLiked(it.uri || '');
-    return {
+    var s = JSON.stringify({
       title: it.name || it.title || '',
-      artist: (it.artists || []).map(function (a) { return a.name; }).join(', '),
+      artist: list(it.artists).map(function (x) { return x.name; }).join(', '),
       album: (it.album && it.album.name) || '',
-      art: biggest(it.images || (it.album && it.album.images)),
+      art: cover(it),
       trackId: id ? id[1] : '',
-      playing: !st.isPaused && !!it.uri,
+      playing: !!it.uri && !st.isPaused,
       pos: Math.round(posMs / 1000),
       dur: Math.round(durMs / 1000),
-      ad: isAdItem(it),
+      ad: ad,
       liked: likedVal,
       shuffle: !!st.shuffle,
       repeat: (st.repeat || 0) > 0
+    });
+    if (s !== lastState) { lastState = s; safe(function () { B.onState(s); }); }
+  }
+
+  // ---------- Start ----------
+  function pageInfo() {
+    return {
+      url: location.href.split('?')[0], title: document.title, ready: document.readyState,
+      text: ((document.body && document.body.innerText) || '').replace(/\s+/g, ' ').trim().slice(0, 200)
     };
   }
 
   var bootStart = Date.now();
   function boot() {
     svc = safe(resolveServices) || null;
-    if (svc) {
-      safe(function () { svc.player.getEvents().addListener('update', function () { safe(tick); }); });
-      adsOff();
+    if (!svc) {
+      if (Date.now() - bootStart > 60000) {
+        safe(function () { B.onBoot(false, JSON.stringify(pageInfo())); });
+        return;
+      }
+      setTimeout(boot, 250);
       return;
     }
-    if (Date.now() - bootStart < 90000) setTimeout(boot, 500);
-  }
+    safe(function () { svc.player.getEvents().addListener('update', function () { safe(tick); }); });
+    setInterval(function () { safe(tick); }, 500);
 
-  // Access token: the web player sends "Authorization: Bearer ..." on its API calls.
-  var lastToken = null;
-  function seeAuth(v) {
-    if (typeof v !== 'string' || v.indexOf('Bearer ') !== 0) return;
-    var t = v.substring(7);
-    if (t && t !== lastToken) { lastToken = t; safe(function () { B.onToken(t); }); }
-  }
-  function header(h, name) {
-    if (!h) return null;
-    try {
-      if (typeof h.get === 'function') return h.get(name);
-      if (Array.isArray(h)) {
-        for (var i = 0; i < h.length; i++) if (String(h[i][0]).toLowerCase() === name) return h[i][1];
-        return null;
-      }
-      for (var k in h) if (k.toLowerCase() === name) return h[k];
-    } catch (e) {}
-    return null;
-  }
-  // Device id: the player registers itself with track-playback/v1/devices.
-  var lastDevice = null;
-  function seeDevice(url, body) {
-    if (!url || String(url).indexOf('track-playback/v1/devices') < 0 || typeof body !== 'string') return;
-    safe(function () {
-      var j = JSON.parse(body);
-      var id = j && j.device && j.device.device_id;
-      if (id && id !== lastDevice) { lastDevice = id; B.onDevice(id); }
-    });
-  }
+    // Operation hashes: the cache Kotlin kept for this Spotify build, or read them again.
+    var cache = safe(function () { return JSON.parse(B.opsCache() || '{}'); }) || {};
+    Object.keys(SEED).forEach(function (k) { ops[k] = SEED[k]; });
+    if (cache.ops) Object.keys(cache.ops).forEach(function (k) { ops[k] = cache.ops[k]; });
+    var fresh = !!cache.build && cache.build === buildId();
 
-  // ---------- Pathfinder: the web player's own GraphQL API ----------
-  // Wavelet loads its screens from the same API the web player uses (api-partner.spotify.com/pathfinder),
-  // not the public Web API, which rate-limits the web player's token hard. Three ways to get data:
-  //  1. tee: copy responses the page fetches by itself (it loads Home and Your Library on start) to Kotlin
-  //  2. gql: replay an operation with the page's own headers, hash and variables
-  //  3. go: navigate the page (SPA, playback continues) so it fetches the data itself, then tee
-  var gqlHash = {};      // operationName -> persisted query sha256
-  var gqlVars = {};      // operationName -> variables the page last used (template for replays)
-  var gqlHeaders = null; // headers the page sends to pathfinder (authorization, client-token, app-platform...)
-  var gqlUrl = 'https://api-partner.spotify.com/pathfinder/v2/query';
-
-  function headerObj(h) {
-    var out = {};
-    if (!h) return out;
-    try {
-      if (typeof h.forEach === 'function' && !Array.isArray(h)) h.forEach(function (v, k) { out[String(k).toLowerCase()] = v; });
-      else if (Array.isArray(h)) h.forEach(function (p) { out[String(p[0]).toLowerCase()] = p[1]; });
-      else for (var k in h) out[k.toLowerCase()] = h[k];
-    } catch (e) {}
-    return out;
-  }
-
-  function parseGql(url, init, input) {
-    if (String(url).indexOf('/pathfinder/') < 0) return null;
-    var op = null, vars = null, hash = null;
-    var body = init && init.body;
-    if (typeof body === 'string' && body.charAt(0) === '{') {
-      var j = JSON.parse(body);
-      op = j.operationName; vars = j.variables;
-      hash = j.extensions && j.extensions.persistedQuery && j.extensions.persistedQuery.sha256Hash;
-    } else {
-      var u = new URL(url, location.href);
-      op = u.searchParams.get('operationName');
-      var v = u.searchParams.get('variables'), x = u.searchParams.get('extensions');
-      vars = v ? JSON.parse(v) : null;
-      var ex = x ? JSON.parse(x) : null;
-      hash = ex && ex.persistedQuery && ex.persistedQuery.sha256Hash;
-    }
-    if (!op) return null;
-    if (hash) gqlHash[op] = hash;
-    if (vars) gqlVars[op] = vars;
-    gqlUrl = String(url).split('?')[0];
-    var h = headerObj(init && init.headers);
-    if (!h.authorization && input && typeof input !== 'string') h = headerObj(input.headers);
-    if (h.authorization) gqlHeaders = h;
-    return { op: op, vars: vars || {} };
-  }
-
-  // Find persisted-query hashes in the web player's JS bundles, so we can run operations the page
-  // hasn't run yet. Bundles define them like ("searchDesktop","query","<64 hex>").
-  var scanned = {};
-  function scanBundles() {
-    var urls = [];
-    safe(function () {
-      performance.getEntriesByType('resource').forEach(function (e) { if (/\.js(\?|$)/.test(e.name)) urls.push(e.name); });
-    });
-    Array.prototype.forEach.call(document.querySelectorAll('script[src]'), function (s) { urls.push(s.src); });
-    urls.forEach(function (u) {
-      if (scanned[u] || !/spotifycdn\.com|spotify\.com|scdn\.co/.test(u)) return;
-      scanned[u] = true;
-      origFetch.call(window, u).then(function (r) { return r.text(); }).then(function (t) {
-        var re = /"([A-Za-z][A-Za-z0-9_]*)","(?:query|mutation)","([0-9a-f]{64})"/g, m;
-        while ((m = re.exec(t))) if (!gqlHash[m[1]]) gqlHash[m[1]] = m[2];
-      }).catch(function () {});
-    });
-  }
-
-  var origFetch = window.fetch;
-  if (origFetch) {
-    window.fetch = function (input, init) {
-      var g = null;
-      try {
-        var url = typeof input === 'string' ? input : (input && input.url) || '';
-        var auth = header(init && init.headers, 'authorization');
-        if (!auth && input && typeof input !== 'string') auth = header(input.headers, 'authorization');
-        seeAuth(auth);
-        seeDevice(url, init && init.body);
-        g = parseGql(url, init, input);
-      } catch (e) {}
-      var p = origFetch.apply(window, arguments);
-      if (g) {
-        p.then(function (r) {
-          if (!r || r.status !== 200) return;
-          r.clone().text().then(function (t) {
-            safe(function () { B.onGql(g.op, JSON.stringify(g.vars), t); });
-          }).catch(function () {});
-        }).catch(function () {});
-      }
-      return p;
-    };
-  }
-  var origSetHeader = XMLHttpRequest.prototype.setRequestHeader;
-  XMLHttpRequest.prototype.setRequestHeader = function (k, v) {
-    if (String(k).toLowerCase() === 'authorization') seeAuth(v);
-    return origSetHeader.apply(this, arguments);
-  };
-
-  // Remember the element Spotify plays audio through.
-  var media = null;
-  var origPlay = HTMLMediaElement.prototype.play;
-  HTMLMediaElement.prototype.play = function () {
-    media = this;
-    return origPlay.apply(this, arguments);
-  };
-  function allMedia() {
-    var list = Array.prototype.slice.call(document.querySelectorAll('audio,video'));
-    if (media && list.indexOf(media) < 0) list.push(media);
-    return list;
-  }
-
-  function secs(text) {
-    if (!text) return -1;
-    var p = String(text).trim().replace('-', '').split(':');
-    var s = 0;
-    for (var i = 0; i < p.length; i++) s = s * 60 + (parseInt(p[i], 10) || 0);
-    return s;
-  }
-  function txt(sel) { var e = q(sel); return e ? (e.textContent || '').trim() : ''; }
-
-  function isPlaying() {
-    var ms = navigator.mediaSession && navigator.mediaSession.playbackState;
-    if (ms === 'playing') return true;
-    if (ms === 'paused') return false;
-    if (media) return !media.paused;
-    var b = q('[data-testid="control-button-playpause"]');
-    var label = b ? (b.getAttribute('aria-label') || '') : '';
-    return /pause/i.test(label);
-  }
-
-  function isAd() {
-    return !!q('[data-testid="context-item-info-ad-subtitle"],[data-testid="ad-link"],' +
-      '[data-testid="now-playing-widget"] a[href*="/ad/"],[data-testid="track-info-advertiser"]');
-  }
-
-  function click(id) {
-    var b = q('[data-testid="' + id + '"]');
-    if (b && !b.disabled) { b.click(); return true; }
-    return false;
-  }
-
-  var wv = window.__wv = {
-    adblock: safe(function () { return B.adblockEnabled(); }) !== false,
-    click: click,
-    isPlaying: isPlaying,
-    toggle: function () {
-      if (svc) {
-        var st = svc.player.getState();
-        if (st && st.isPaused) svc.player.resume(); else svc.player.pause();
-        return;
-      }
-      if (!click('control-button-playpause') && media) { if (media.paused) media.play(); else media.pause(); }
-    },
-    play: function () { if (!isPlaying()) wv.toggle(); },
-    pause: function () { if (isPlaying()) wv.toggle(); },
-    next: function () { if (svc) svc.player.skipToNext(); else click('control-button-skip-forward'); },
-    prev: function () { if (svc) svc.player.skipToPrevious(); else click('control-button-skip-back'); },
-    shuffle: function () {
-      if (svc) svc.player.setShuffle(!svc.player.getState().shuffle); else click('control-button-shuffle');
-    },
-    repeat: function () {
-      // 0 off, 1 the list, 2 the song
-      if (svc) svc.player.setRepeat(((svc.player.getState().repeat || 0) + 1) % 3); else click('control-button-repeat');
-    },
-    // Calls from Kotlin that need an answer. Result goes to B.onCall(id, ok, valueOrError).
-    call: function (id, name, a) {
-      var done = function (ok, v) { safe(function () { B.onCall(id, ok, ok ? JSON.stringify(v === undefined ? null : v) : String(v)); }); };
-      if (!svc) { done(false, 'player services not found'); return; }
-      var p;
-      try {
-        if (name === 'play') {
-          // {context: spotify uri of a list or a song, track: song uri inside that list (optional)}
-          var extra = {};
-          if (a.track) extra.skipTo = { uri: a.track };
-          p = svc.player.play({ uri: a.context }, {}, extra);
-        } else if (name === 'seek') {
-          p = svc.player.seekTo(a.ms);
-        } else if (name === 'like') {
-          p = a.on ? svc.library.add({ uris: [a.uri] }) : svc.library.remove({ uris: [a.uri] });
-          if (a.uri === likedUri) likedVal = a.on ? 1 : 0;
-        } else {
-          throw new Error('unknown call ' + name);
-        }
-      } catch (e) { done(false, e && e.message || e); return; }
-      Promise.resolve(p).then(function (v) { done(true, v === undefined ? true : (typeof v === 'object' ? true : v)); },
-        function (e) { done(false, e && e.message || e); });
-    },
-    likeButton: function () {
-      return q('[data-testid="now-playing-widget"] [data-testid="add-button"]') ||
-        q('[data-testid="now-playing-widget"] button[aria-checked]');
-    },
-    // Run a pathfinder operation with the page's own credentials. Result goes to B.onGqlResult(id, status, body).
-    // status 0 means we don't know this operation yet (Kotlin then uses go() instead).
-    gql: function (id, op, overrides) {
-      var hash = gqlHash[op];
-      var vars = Object.assign({}, gqlVars[op] || {}, overrides || {});
-      if (hash && svc && typeof svc.gql === 'function') {
-        // The page's own GraphQL client: its headers, retries and token refresh.
-        var def = { name: op, operation: /^(add|remove|set|update|delete|save)[A-Z]/.test(op) ? 'mutation' : 'query', sha256Hash: hash, value: null };
-        Promise.resolve(svc.gql(def, vars)).then(function (r) {
-          safe(function () { B.onGqlResult(id, 200, JSON.stringify(r)); });
-        }, function (e) { safe(function () { B.onGqlResult(id, -1, String(e && e.message || e)); }); });
-        return;
-      }
-      if (!hash || !gqlHeaders) { safe(function () { B.onGqlResult(id, 0, ''); }); return; }
-      var h = Object.assign({}, gqlHeaders);
-      if (lastToken) h.authorization = 'Bearer ' + lastToken;
-      delete h['content-length'];
-      var ext = { persistedQuery: { version: 1, sha256Hash: hash } };
-      var req;
-      if (/\/v1\/query$/.test(gqlUrl)) {
-        req = origFetch.call(window, gqlUrl + '?operationName=' + encodeURIComponent(op) +
-          '&variables=' + encodeURIComponent(JSON.stringify(vars)) +
-          '&extensions=' + encodeURIComponent(JSON.stringify(ext)), { method: 'GET', headers: h });
-      } else {
-        h['content-type'] = 'application/json;charset=UTF-8';
-        req = origFetch.call(window, gqlUrl, {
-          method: 'POST', headers: h,
-          body: JSON.stringify({ variables: vars, operationName: op, extensions: ext })
-        });
-      }
-      req.then(function (r) {
-        return r.text().then(function (t) { safe(function () { B.onGqlResult(id, r.status, t); }); });
-      }).catch(function (e) { safe(function () { B.onGqlResult(id, -1, String(e)); }); });
-    },
-    // Move the web player to another page without reloading it, so playback keeps going.
-    go: function (path) {
-      if (location.pathname === path) return;
-      if (svc && svc.history && typeof svc.history.push === 'function') {
-        safe(function () { svc.history.push(path); });
-        setTimeout(scanBundles, 2500);
-        return;
-      }
-      try {
-        var idx = (history.state && typeof history.state.idx === 'number') ? history.state.idx + 1 : 1;
-        history.pushState({ idx: idx, key: 'wv' + Date.now(), usr: null }, '', path);
-        window.dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
-      } catch (e) { location.href = path; }
-      setTimeout(scanBundles, 2500);
-    },
-    // Fallback when the Web API can't start playback: open the item's page, then press play there.
-    // With a track id, play that row of the list; otherwise the page's big play button.
-    playPage: function (path, trackId) {
-      var old = q('main [data-testid="play-button"]');
-      if (path) wv.go(path);
-      var n = 0;
-      var t = setInterval(function () {
-        n++;
-        if (n > 50) { clearInterval(t); return; }
-        if (path && location.pathname !== path) return;
-        if (trackId) {
-          var a = q('main [data-testid="tracklist-row"] a[href*="/track/' + trackId + '"]');
-          var row = a && a.closest('[data-testid="tracklist-row"]');
-          if (row) {
-            clearInterval(t);
-            var btn = row.querySelector('button');
-            if (btn) btn.click();
-            else row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
-            return;
-          }
-          if (n < 25) return; // give the list time to render before falling back to the big button
-        }
-        var b = q('[data-testid="action-bar-row"] [data-testid="play-button"]') || q('main [data-testid="play-button"]');
-        if (b && (b !== old || n > 12)) { clearInterval(t); b.click(); }
-      }, 400);
-    }
-  };
-  setTimeout(scanBundles, 6000);
-  setTimeout(scanBundles, 20000);
-
-  var adActive = false, mutedByUs = false, last = '';
-
-  function artwork() {
-    var md = navigator.mediaSession && navigator.mediaSession.metadata;
-    if (md && md.artwork && md.artwork.length) {
-      var best = md.artwork[0], bestSize = 0;
-      for (var i = 0; i < md.artwork.length; i++) {
-        var s = parseInt(String(md.artwork[i].sizes || '0').split('x')[0], 10) || 0;
-        if (s >= bestSize) { best = md.artwork[i]; bestSize = s; }
-      }
-      return best.src || '';
-    }
-    var img = q('[data-testid="now-playing-widget"] img') || q('[data-testid="cover-art-image"]');
-    return img ? (img.currentSrc || img.src || '') : '';
-  }
-
-  function tick() {
-    var ps = svc ? playerState() : null;
-    var ad = ps ? (ps.ad || isAd()) : isAd();
-    if (ad) adsOff();
-
-    // Ad blocker, audio side: mute the ad and jump to its end. Network-side blocking is in Kotlin.
-    if (ad && wv.adblock) {
-      allMedia().forEach(function (m) {
-        m.muted = true;
-        mutedByUs = true;
-        try { if (isFinite(m.duration) && m.duration > 0) m.currentTime = Math.max(0, m.duration - 0.05); } catch (e) {}
+    var token = svc.token && typeof svc.token.getToken === 'function' ? Promise.resolve(svc.token.getToken()) : Promise.resolve(null);
+    token.then(function (t) { anonymous = t ? !!t.isAnonymous : null; }, function (e) { log('token: ' + errText(e)); }).then(function () {
+      // An idle route: the page stops loading and animating its own home screen behind our UI.
+      if (anonymous === false) safe(function () { if (location.pathname !== '/preferences') svc.history.replace('/preferences'); });
+      safe(function () {
+        B.onBoot(true, JSON.stringify({ anonymous: anonymous, version: svc.platform.version, build: buildId(), cached: fresh }));
       });
-      if (!adActive) { adActive = true; wv.next(); safe(function () { B.onAdBlocked(); }); }
-    } else if (!ad) {
-      if (mutedByUs) { allMedia().forEach(function (m) { m.muted = false; }); mutedByUs = false; }
-      adActive = false;
-    }
-
-    if (ps && (ps.title || ps.ad)) {
-      if (!ps.art) ps.art = artwork();
-      if (ps.liked < 0) {
-        var heart = wv.likeButton();
-        var hv = heart ? heart.getAttribute('aria-checked') : null;
-        if (hv === 'true' || hv === 'false') ps.liked = hv === 'true' ? 1 : 0;
-      }
-      var js = JSON.stringify(ps);
-      if (js !== last) { last = js; safe(function () { B.onState(js); }); }
-      return;
-    }
-
-    var md = navigator.mediaSession && navigator.mediaSession.metadata;
-    var link = q('[data-testid="context-item-link"]');
-    var href = link ? (link.getAttribute('href') || '') : '';
-    var m = href.match(/track\/([A-Za-z0-9]+)/);
-    var pos = secs(txt('[data-testid="playback-position"]'));
-    var dur = secs(txt('[data-testid="playback-duration"]'));
-    if (pos < 0 && media) pos = media.currentTime || 0;
-    if (dur < 0 && media && isFinite(media.duration)) dur = media.duration || 0;
-    var sh = q('[data-testid="control-button-shuffle"]');
-    var rp = q('[data-testid="control-button-repeat"]');
-    var lk = wv.likeButton();
-    var lkState = lk ? lk.getAttribute('aria-checked') : null;
-
-    var state = {
-      title: (md && md.title) || txt('[data-testid="context-item-info-title"]'),
-      artist: (md && md.artist) || txt('[data-testid="context-item-info-subtitles"]'),
-      album: (md && md.album) || '',
-      art: artwork(),
-      trackId: m ? m[1] : '',
-      playing: isPlaying(),
-      pos: Math.max(0, Math.round(pos)),
-      dur: Math.max(0, Math.round(dur)),
-      ad: ad,
-      liked: lkState === 'true' ? 1 : (lkState === 'false' ? 0 : -1),
-      shuffle: !!sh && sh.getAttribute('aria-checked') === 'true',
-      repeat: !!rp && (rp.getAttribute('aria-checked') === 'true' || rp.getAttribute('aria-checked') === 'mixed')
-    };
-    var s = JSON.stringify(state);
-    if (s !== last) { last = s; safe(function () { B.onState(s); }); }
+      readyResolve();
+      safe(tick);
+      if (!fresh) light();
+    });
   }
-  setInterval(function () { try { tick(); } catch (e) {} }, 500);
   boot();
-
-  // Logged-out web player shows a login button and no user menu. Tell Kotlin so it can show the login screen.
-  function checkLogin() {
-    if (q('[data-testid="login-button"]') && !q('[data-testid="user-widget-link"]')) safe(function () { B.onLoggedOut(); });
-  }
-  setTimeout(checkLogin, 15000);
-  setTimeout(checkLogin, 40000);
 })();

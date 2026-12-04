@@ -1,10 +1,6 @@
 package dev.wavelet.app.ui
 
-import android.annotation.SuppressLint
-import android.graphics.Bitmap
-import android.webkit.CookieManager
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
@@ -37,11 +33,13 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +52,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -61,16 +62,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import dev.wavelet.app.Prefs
 import dev.wavelet.app.Session
 import dev.wavelet.app.pair.PairServer
 import dev.wavelet.app.pair.Qr
 import dev.wavelet.app.web.PlayerEngine
-import dev.wavelet.app.web.Spoof
 import kotlinx.coroutines.delay
-
-private const val LOGIN_URL = "https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F"
 
 @Composable
 fun Logo(size: Dp) {
@@ -263,75 +259,91 @@ private fun Step(n: Int, text: String) {
 
 // ---------------- Spotify login page ----------------
 
+/** Height of the bar above Spotify's login page. The WebView is laid out right below it (see Root.kt). */
+val LoginBarHeight = 62.dp
+
 /**
- * Shows the real accounts.spotify.com login page (with the Linux desktop spoof) and waits for
- * the sp_dc cookie to appear. That cookie is the whole login.
+ * Everything around Spotify's login page: the bar on top, and what to show while the page is
+ * loading or when it failed. The page itself is the app's one WebView ([PlayerEngine]), which
+ * Root.kt puts on top of this screen as soon as the page has drawn something.
+ * The login is done when Spotify's session cookie (sp_dc) exists; PlayerEngine watches for that.
  */
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun WebLoginScreen(vm: MainViewModel) {
-    var done by remember { mutableStateOf(false) }
-    var webRef by remember { mutableStateOf<WebView?>(null) }
-    fun check() {
-        if (done) return
-        val sp = Session.cookieSpDc() ?: return
-        done = true
-        Prefs.spDc = sp
-        vm.webLogin = false
-    }
-    BackHandler { vm.webLogin = false }
-    LaunchedEffect(Unit) {
-        while (!done) {
-            delay(1000)
-            check()
+    val status by PlayerEngine.status.collectAsState()
+    val clipboard = LocalClipboardManager.current
+    val c = LocalColors.current
+    var slow by remember { mutableStateOf(false) }
+    BackHandler { if (PlayerEngine.canGoBack()) PlayerEngine.goBack() else vm.webLogin = false }
+    LaunchedEffect(status.url, status.painted, status.error) {
+        slow = false
+        if (!status.painted && status.error == null) {
+            delay(20_000)
+            slow = true
         }
     }
-    Column(Modifier.fillMaxSize().background(Color(0xFFF2F2F6))) {
+    val host = remember(status.url) { Uri.parse(status.url).host ?: "accounts.spotify.com" }
+    val copy = {
+        clipboard.setText(AnnotatedString(PlayerEngine.report()))
+        vm.showToast("Details copied")
+    }
+    // The empty pointerInput keeps touches from falling through to the WebView while it's still behind this screen.
+    Column(Modifier.fillMaxSize().background(Color(0xFF121212)).pointerInput(Unit) {}) {
         Row(
             Modifier
                 .statusBarsPadding()
                 .padding(horizontal = 14.dp, vertical = 8.dp)
                 .fillMaxWidth()
-                .height(46.dp)
+                .height(LoginBarHeight - 16.dp)
                 .clip(RoundedCornerShape(50))
-                .background(Color.White.copy(alpha = 0.85f)),
+                .background(Color.White.copy(alpha = 0.12f)),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BarIcon(Icons.Rounded.Close, "Close") { vm.webLogin = false }
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Lock, null, tint = Color(0xFF333333), modifier = Modifier.size(14.dp))
+                Icon(Icons.Rounded.Lock, null, tint = Dim, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("accounts.spotify.com", color = Color(0xFF333333), fontSize = 14.sp)
+                Text(host, color = Color.White, fontSize = 14.sp, maxLines = 1)
             }
-            BarIcon(Icons.Rounded.Refresh, "Reload") { webRef?.reload() }
+            BarIcon(Icons.Rounded.Refresh, "Reload") { PlayerEngine.openLogin() }
         }
-        AndroidView(
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.userAgentString = Spoof.UA
-                    CookieManager.getInstance().setAcceptCookie(true)
-                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                    val docStart = PlayerEngine.installDocumentStartScript(this)
-                    webViewClient = object : WebViewClient() {
-                        override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-                            if (!docStart) view.evaluateJavascript(PlayerEngine.script, null)
-                        }
-
-                        override fun onPageFinished(view: WebView, url: String?) {
-                            view.evaluateJavascript(PlayerEngine.script, null)
-                            check()
-                        }
-                    }
-                    loadUrl(LOGIN_URL)
-                    requestFocus()
-                    webRef = this
+        Column(
+            Modifier.weight(1f).fillMaxWidth().padding(28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            val error = status.error
+            if (error != null) {
+                Text("The login page didn't load", fontSize = 19.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(8.dp))
+                Text(error, fontSize = 14.sp, color = Dim, textAlign = TextAlign.Center)
+            } else {
+                CircularProgressIndicator(color = c.accent, strokeWidth = 3.dp, modifier = Modifier.size(32.dp))
+                Spacer(Modifier.height(14.dp))
+                Text("Loading Spotify's login page… ${status.progress}%", fontSize = 15.sp, color = Dim, textAlign = TextAlign.Center)
+            }
+            if (PlayerEngine.webViewTooOld) {
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    "Android System WebView on this device is old (version ${PlayerEngine.webViewMajor}). " +
+                        "Spotify's pages may stay blank until you update it in the Play Store.",
+                    fontSize = 13.sp, color = Color(0xFFFFC46B), textAlign = TextAlign.Center,
+                )
+            }
+            if (error != null || slow) {
+                Spacer(Modifier.height(18.dp))
+                if (error == null) {
+                    Text(
+                        "This is taking long. You can try again, or go back and paste an sp_dc cookie instead.",
+                        fontSize = 13.sp, color = Dim, textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(14.dp))
                 }
-            },
-            onRelease = { it.destroy() },
-            modifier = Modifier.weight(1f).fillMaxWidth().navigationBarsPadding().imePadding(),
-        )
+                Pill("Try again", Icons.Rounded.Refresh, primary = true) { PlayerEngine.openLogin() }
+                Spacer(Modifier.height(10.dp))
+                Pill("Copy details", null, onClick = copy)
+            }
+        }
     }
 }
 
@@ -340,5 +352,5 @@ private fun BarIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, desc:
     Box(
         Modifier.size(40.dp).focusRing(RoundedCornerShape(50)).clip(RoundedCornerShape(50)).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, desc, tint = Color(0xFF333333), modifier = Modifier.size(20.dp)) }
+    ) { Icon(icon, desc, tint = Color.White, modifier = Modifier.size(20.dp)) }
 }

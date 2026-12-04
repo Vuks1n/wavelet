@@ -21,15 +21,16 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import dev.wavelet.app.MainActivity
 import dev.wavelet.app.R
-import dev.wavelet.app.api.SpotifyApi
 import dev.wavelet.app.loadBitmap
 import dev.wavelet.app.web.NowPlaying
 import dev.wavelet.app.web.PlayerEngine
+import dev.wavelet.app.web.PlayerException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import androidx.media.app.NotificationCompat as MediaStyleCompat
 
 /**
@@ -82,7 +83,13 @@ class PlaybackService : Service() {
                 override fun onSkipToPrevious() = PlayerEngine.prev()
                 override fun onStop() = close()
                 override fun onSeekTo(pos: Long) {
-                    scope.launch { runCatching { SpotifyApi.seek(pos) } }
+                    scope.launch {
+                        try {
+                            PlayerEngine.call("seek", JSONObject().put("ms", pos), 10_000)
+                        } catch (e: PlayerException) {
+                            Log.w(TAG, "seek failed", e)
+                        }
+                    }
                 }
             })
             setSessionActivity(openApp())

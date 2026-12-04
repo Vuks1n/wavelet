@@ -56,6 +56,13 @@ object Prefs {
             loggedIn.value = v != null
         }
 
+    /** GraphQL operation hashes wavelet.js read from Spotify's files: {"build": "...", "ops": {...}}. */
+    var opsCache: String
+        get() = sp.getString("ops_cache", "") ?: ""
+        set(v) {
+            sp.edit().putString("ops_cache", v).apply()
+        }
+
     fun setAdblock(on: Boolean) {
         adblock.value = on
         sp.edit().putBoolean("adblock", on).apply()

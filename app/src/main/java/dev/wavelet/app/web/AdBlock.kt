@@ -6,8 +6,11 @@ import java.io.ByteArrayInputStream
 
 /**
  * Network half of the ad blocker (the audio half is in assets/wavelet.js).
- * Blocks ad and tracking hosts plus Spotify's own ad endpoints. Kept deliberately small:
- * blocking too much stops tracks from loading.
+ *
+ * Only other companies' ad servers and trackers are refused. Spotify's own ad requests and the ad
+ * audio files are let through on purpose: on a free account Spotify's server puts ads into the
+ * queue, and when the page can't load one, the ad stays the current item for good and Spotify
+ * refuses every play and skip. wavelet.js plays those ads silently at 16x speed instead.
  */
 object AdBlock {
     private val hosts = setOf(
@@ -18,29 +21,16 @@ object AdBlock {
         "googletagmanager.com",
         "google-analytics.com",
         "imasdk.googleapis.com",
-        "adservice.google.com",
-        "adeventtracker.spotify.com",
-        "ads-fa.spotify.com",
-        "spclick.spotify.com",
+        "2mdn.net",
         "scorecardresearch.com",
-        "branch.io",
-        "app.link",
+        "fastly-insights.com",
         "hotjar.com",
         "bat.bing.com",
-        "connect.facebook.net",
     )
 
-    /** Paths on Spotify's own servers (spclient etc.) that serve ad slots and ad telemetry. */
-    private val spotifyPaths = listOf("/ads/", "/ad-logic/", "/gabo-receiver-service/", "/pagead/")
-
     fun isAd(url: Uri): Boolean {
-        val host = url.host ?: return false
-        if (hosts.any { host == it || host.endsWith(".$it") }) return true
-        if (host == "spotify.com" || host.endsWith(".spotify.com")) {
-            val path = url.path ?: return false
-            return spotifyPaths.any { path.contains(it) }
-        }
-        return false
+        val host = url.host?.lowercase() ?: return false
+        return hosts.any { host == it || host.endsWith(".$it") }
     }
 
     /** Empty response without CORS headers: fetch() in the page fails the same way a blocked request would. */

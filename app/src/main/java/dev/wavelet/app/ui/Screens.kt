@@ -30,12 +30,15 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Cookie
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RemoveModerator
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -55,8 +58,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -73,6 +78,7 @@ import dev.wavelet.app.api.Kind
 import dev.wavelet.app.api.Shelf
 import dev.wavelet.app.ui.MainViewModel.Tab
 import dev.wavelet.app.web.NowPlaying
+import dev.wavelet.app.web.Phase
 import dev.wavelet.app.web.PlayerEngine
 
 // ---------------- Home ----------------
@@ -384,6 +390,8 @@ fun SettingsScreen(vm: MainViewModel, pad: PaddingValues, onClose: (() -> Unit)?
     val c = LocalColors.current
     val d = LocalDims.current
     val ctx = LocalContext.current
+    val status by PlayerEngine.status.collectAsState()
+    val clipboard = LocalClipboardManager.current
     val cookieTail = Session.current()?.takeLast(4).orEmpty()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad) {
         item {
@@ -403,6 +411,36 @@ fun SettingsScreen(vm: MainViewModel, pad: PaddingValues, onClose: (() -> Unit)?
                     if (dynamic) "Colors follow the album art" else "Off · fixed purple theme",
                     onClick = { vm.setDynamicColor(!dynamic) },
                 ) { Toggle(dynamic) }
+            }
+        }
+        item {
+            // What the hidden Spotify web player is doing: the place to look when nothing plays.
+            Group("Player") {
+                SettingRow(
+                    if (status.phase == Phase.FAILED) Color(0xFFFF453A) else Color(0xFF0A84FF),
+                    Icons.Rounded.GraphicEq,
+                    when (status.phase) {
+                        Phase.READY -> "Spotify's player is running"
+                        Phase.FAILED -> "Spotify's player isn't working"
+                        else -> "Spotify's player is starting… ${status.progress}%"
+                    },
+                    vm.playerCheck ?: status.error ?: "Tap to test if this device can play",
+                    onClick = { vm.checkPlayer() },
+                )
+                SettingRow(
+                    Color(0xFF8E8E93), Icons.Rounded.Refresh, "Restart the player",
+                    "Android System WebView ${PlayerEngine.webViewVersion.ifEmpty { "?" }}" +
+                        if (PlayerEngine.webViewTooOld) " · too old, update it in the Play Store" else "",
+                    onClick = { vm.retryPlayer() },
+                )
+                SettingRow(
+                    Color(0xFF8E8E93), Icons.Rounded.ContentCopy, "Copy details",
+                    "What the player did, to send along when something doesn't work. No login data.",
+                    onClick = {
+                        clipboard.setText(AnnotatedString(PlayerEngine.report()))
+                        vm.showToast("Details copied")
+                    },
+                )
             }
         }
         item {

@@ -23,23 +23,20 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import dev.wavelet.app.HistoryEntry
 import dev.wavelet.app.Prefs
 import dev.wavelet.app.Session
-import dev.wavelet.app.api.ApiException
 import dev.wavelet.app.api.Category
 import dev.wavelet.app.api.Item
 import dev.wavelet.app.api.Kind
 import dev.wavelet.app.api.SearchData
 import dev.wavelet.app.api.Shelf
-import dev.wavelet.app.api.SpotifyApi
 import dev.wavelet.app.pair.PairClient
 import dev.wavelet.app.service.PlaybackService
 import dev.wavelet.app.web.EngineEvent
-import dev.wavelet.app.web.Gql
-import dev.wavelet.app.web.Pathfinder
+import dev.wavelet.app.web.Phase
+import dev.wavelet.app.web.PlayerException
 import dev.wavelet.app.web.PlayerEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -47,8 +44,8 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
-import java.io.IOException
 import java.util.TimeZone
 
 /** Loading state for one screen section. */
@@ -100,7 +97,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             Prefs.loggedIn.collectLatest { loggedIn ->
-                if (loggedIn) refreshAll()
+                if (loggedIn) {
+                    webLogin = false
+                    refreshAll()
+                }
             }
         }
         viewModelScope.launch {
@@ -108,20 +108,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 when (e) {
                     EngineEvent.LoggedOut -> if (Prefs.loggedIn.value) {
                         logout()
-                        showToast("Your session expired. Log in again.")
+                        showToast("Spotify didn't accept that login. The sp_dc cookie is wrong or expired: log in again.")
                     }
-                    EngineEvent.AdBlocked -> showToast("Skipped an audio ad", Icons.Rounded.Shield)
+                    EngineEvent.AdBlocked -> showToast("Skipping an audio ad", Icons.Rounded.Shield)
                 }
             }
         }
         viewModelScope.launch {
-            // The web player's own heart button says if the song is saved; ask the Web API only if it isn't there.
-            PlayerEngine.state.map { it.trackId to it.liked }.distinctUntilChanged().collectLatest { (id, saved) ->
-                liked = when {
-                    id.isEmpty() -> false
-                    saved >= 0 -> saved == 1
-                    else -> soft(false) { SpotifyApi.isLiked(id) }
-                }
+            // The web player's library says if the current song is saved.
+            PlayerEngine.state.map { it.trackId to it.liked }.distinctUntilChanged().collect { (id, saved) ->
+                liked = id.isNotEmpty() && saved == 1
             }
         }
         viewModelScope.launch {
@@ -153,13 +149,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val d = detail ?: return
         detailJob?.cancel()
         detailState.value = Section()
-        detailJob = load(detailState) { Pathfinder.tracksOf(d) ?: SpotifyApi.tracksOf(d) }
+        detailJob = load(detailState) { items(page("tracks", JSONObject().put("uri", d.uri)).optJSONArray("items")) }
     }
 
     // ---- Loading ----
-    // Screens come from the web player's own API (Pathfinder), mostly from responses the hidden page
-    // already fetched for itself, so opening the app costs Spotify almost no extra requests.
-    // The public Web API is only a fallback: it rate-limits the web player's token (429).
+    // Every screen is filled by wavelet.js inside the hidden web player, which asks Spotify with the
+    // web player's own client and hands back plain lists (see api.* in that file).
+
+    private suspend fun page(name: String, args: JSONObject = JSONObject()): JSONObject =
+        JSONObject(PlayerEngine.call(name, args, 45_000))
+
+    private fun items(a: JSONArray?): List<Item> =
+        if (a == null) emptyList() else (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { Item.fromJson(it) } }
 
     /** Home shows the first few shelves of Spotify's home feed; Discover gets the rest. */
     private var moreShelves: List<Shelf> = emptyList()
@@ -172,56 +173,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         loadLibrary()
     }
 
-    private val homeVars get() = JSONObject().put("timeZone", TimeZone.getDefault().id)
-
     fun loadHome(): Job = load(home) {
-        val o = Pathfinder.await(25_000, "home") ?: Pathfinder.direct("home", homeVars)
-        if (o != null) {
-            val h = Pathfinder.home(o)
-            // Spotify's first shelf is usually the untitled shortcuts grid.
-            val first = h.shelves.firstOrNull()
-            val quick = if (first != null && first.title.isBlank()) first.items else emptyList()
-            val rest = h.shelves.filter { it.title.isNotBlank() }
-            moreShelves = rest.drop(HOME_SHELVES)
-            HomeData(h.greeting, quick, rest.take(HOME_SHELVES))
-        } else {
-            moreShelves = emptyList()
-            val recent = SpotifyApi.recent()
-            HomeData(null, emptyList(), listOf(Shelf("Recently played", recent)))
+        val o = page("home", JSONObject().put("timeZone", TimeZone.getDefault().id))
+        val arr = o.optJSONArray("shelves") ?: JSONArray()
+        val shelves = (0 until arr.length()).mapNotNull { i ->
+            val sh = arr.optJSONObject(i) ?: return@mapNotNull null
+            Shelf(sh.optString("title"), items(sh.optJSONArray("items"))).takeIf { it.items.isNotEmpty() }
         }
+        // Spotify's first shelf is usually the untitled shortcuts grid.
+        val first = shelves.firstOrNull()
+        val quick = if (first != null && first.title.isBlank()) first.items else emptyList()
+        val rest = shelves.filter { it.title.isNotBlank() }
+        moreShelves = rest.drop(HOME_SHELVES)
+        HomeData(o.optString("greeting").ifBlank { null }, quick, rest.take(HOME_SHELVES))
     }
 
     fun loadDiscover() = load(discover) {
-        val browse = Pathfinder.query(listOf("browseAll"), browseVars(), "/search") { it.op == "browseAll" }
-        val data = DiscoverData(moreShelves, browse?.let { Pathfinder.categories(it) }.orEmpty())
-        if (data.shelves.isEmpty() && data.categories.isEmpty()) throw IOException("Couldn't load Discover")
-        data
+        val arr = page("browse").optJSONArray("categories") ?: JSONArray()
+        val categories = (0 until arr.length()).mapNotNull { i ->
+            val c = arr.optJSONObject(i) ?: return@mapNotNull null
+            Category(c.optString("id"), c.optString("name"), c.optString("image").ifEmpty { null })
+        }
+        DiscoverData(moreShelves, categories)
     }
 
-    private fun browseVars() = JSONObject()
-        .put("pagePagination", JSONObject().put("offset", 0).put("limit", 10))
-        .put("sectionPagination", JSONObject().put("offset", 0).put("limit", 99))
-
     fun loadLibrary() = load(library) {
-        var o = Pathfinder.await(20_000, "libraryV3")
-        // The page's sidebar loads the first page only; ask for more if it looks cut off.
-        if (o == null || Gql.items(o).size >= 45) {
-            o = soft<JSONObject?>(null) { Pathfinder.direct("libraryV3", JSONObject().put("offset", 0).put("limit", 300)) } ?: o
-        }
-        if (o != null) {
-            val all = Gql.items(o)
-            LibraryData(all.filter { it.kind == Kind.PLAYLIST }, all.filter { it.kind == Kind.ALBUM }, all.filter { it.kind == Kind.ARTIST })
-        } else {
-            LibraryData(SpotifyApi.playlists(), soft(emptyList()) { SpotifyApi.savedAlbums() }, soft(emptyList()) { SpotifyApi.followedArtists() })
-        }
+        val o = page("library")
+        LibraryData(items(o.optJSONArray("playlists")), items(o.optJSONArray("albums")), items(o.optJSONArray("artists")))
     }
 
     private fun <T> load(flow: MutableStateFlow<Section<T>>, block: suspend () -> T): Job = viewModelScope.launch {
         flow.value = flow.value.copy(loading = true, error = null)
         flow.value = try {
             Section(false, block(), null)
-        } catch (e: TimeoutCancellationException) {
-            Section(false, flow.value.data, "The player is taking too long to start. Check your connection and try again.")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -230,23 +214,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Runs a call that's allowed to fail without failing the whole screen. */
-    private suspend fun <T> soft(default: T, f: suspend () -> T): T = try {
-        f()
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Log.w(TAG, "optional call failed", e)
-        default
-    }
-
-    private fun friendly(e: Exception): String = when {
-        e is ApiException && (e.code == 401 || e.code == 403) -> "Spotify rejected the request (${e.code}). Try logging out and back in."
-        e is ApiException && e.code == 429 -> "Spotify is limiting requests right now. Try again " +
-            (if (e.retryAfter > 90) "in ${(e.retryAfter + 59) / 60} minutes." else "in a minute.")
-        e is ApiException -> e.message ?: "Spotify returned an error."
-        e is IOException -> "Couldn't connect. Check your internet and try again."
-        else -> e.message ?: "Something went wrong. Try again."
+    private fun friendly(e: Exception): String = when (e) {
+        is PlayerException -> e.message ?: "Spotify's player didn't answer."
+        else -> "Something went wrong (${e.javaClass.simpleName}). Try again."
     }
 
     // ---- Search ----
@@ -270,15 +240,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         searchJob = viewModelScope.launch {
             results.value = Section(true, results.value.data)
             results.value = try {
-                val found = Pathfinder.search(q)
-                Section(false, if (found != null) SearchData(
-                    tracks = found.filter { it.kind == Kind.TRACK },
-                    artists = found.filter { it.kind == Kind.ARTIST },
-                    albums = found.filter { it.kind == Kind.ALBUM },
-                    playlists = found.filter { it.kind == Kind.PLAYLIST },
-                ) else SpotifyApi.search(q))
-            } catch (e: TimeoutCancellationException) {
-                Section(false, null, "The player is taking too long to start. Try again.")
+                val o = page("search", JSONObject().put("q", q))
+                Section(
+                    false,
+                    SearchData(
+                        tracks = items(o.optJSONArray("tracks")),
+                        artists = items(o.optJSONArray("artists")),
+                        albums = items(o.optJSONArray("albums")),
+                        playlists = items(o.optJSONArray("playlists")),
+                    ),
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -309,50 +280,60 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---- Playback ----
+    private var playJob: Job? = null
+
     /**
-     * Three ways to start playback, best first:
-     * 1. the web player's own player service (any song inside any list, no Web API request),
-     * 2. the Web API (rate limited, but works when the page's services aren't reachable),
-     * 3. open the item's page in the web player and press play there.
-     * [context] is the list (or the song itself), [track] the song to start at inside it.
+     * Asks the web player to play. [context] is a list (playlist, album, artist, Liked songs) or a
+     * single song; [track] is the song to start at inside the list. If no sound starts, the user
+     * is told why (see started() in wavelet.js).
      */
-    private fun startPlayback(context: String, track: Item?, webApi: suspend () -> Unit) = viewModelScope.launch {
-        val args = JSONObject().put("context", context)
-        if (track != null && track.uri != context) args.put("track", track.uri)
-        if (PlayerEngine.call("play", args)) return@launch
-        try {
-            webApi()
-        } catch (e: Exception) {
-            if (e is CancellationException && e !is TimeoutCancellationException) throw e
-            Log.w(TAG, "Web API playback failed, using the web player page", e)
-            PlayerEngine.openAndPlay(context, track?.id)
-            showToast("Starting playback…", Icons.Rounded.PlayArrow)
-        }
-    }
-
-    fun playTrack(t: Item) = startPlayback(t.uri, null) { SpotifyApi.play(null, listOf(t.uri), null) }
-
-    /** Songs that don't share a list (search results, a shelf): start the picked one. */
-    fun playList(list: List<Item>, start: Item) = startPlayback(start.uri, null) {
-        SpotifyApi.play(null, list.filter { it.kind == Kind.TRACK }.map { it.uri }, start.uri)
-    }
-
-    fun playContext(ctx: Item, tracks: List<Item>, start: Item?) = startPlayback(ctx.uri, start) {
-        when (ctx.kind) {
-            Kind.PLAYLIST, Kind.ALBUM -> SpotifyApi.play(ctx.uri, null, start?.uri)
-            Kind.ARTIST ->
-                if (start == null) SpotifyApi.play(ctx.uri, null, null)
-                else SpotifyApi.play(null, tracks.map { it.uri }, start.uri)
-            else -> {
-                if (tracks.isEmpty()) throw IOException("Nothing to play")
-                SpotifyApi.play(null, tracks.map { it.uri }, (start ?: tracks.first()).uri)
+    private fun startPlayback(context: String, track: Item?) {
+        playJob?.cancel()
+        playJob = viewModelScope.launch {
+            if (PlayerEngine.status.value.phase != Phase.READY) showToast("Spotify's player is still starting…", Icons.Rounded.PlayArrow)
+            val args = JSONObject().put("context", context)
+            if (track != null && track.uri != context) args.put("track", track.uri)
+            try {
+                val r = JSONObject(PlayerEngine.call("play", args, 45_000))
+                if (!r.optBoolean("started")) {
+                    PlayerEngine.log("play did not start: $r")
+                    showToast(whyNotPlaying(r))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                PlayerEngine.log("play failed: ${e.message}")
+                showToast("Couldn't play: " + friendly(e))
             }
         }
     }
 
+    private fun whyNotPlaying(r: JSONObject): String {
+        val drm = r.optJSONObject("drm")
+        return when {
+            drm != null && !drm.optBoolean("ok", true) ->
+                "This device can't play Spotify's protected audio (${drm.optString("error").take(80)}). " +
+                    "Update Android System WebView in the Play Store."
+            r.optBoolean("ad") -> "Spotify is playing an ad first. Your music starts right after."
+            r.optBoolean("playing") -> "Spotify accepted it, but no sound has started yet. Check your connection."
+            else -> "Spotify didn't start playing. See Settings › Player for details."
+        }
+    }
+
+    fun playTrack(t: Item) = startPlayback(t.uri, null)
+
+    /** Songs that don't share a list (search results, a shelf): start the picked one. */
+    fun playList(list: List<Item>, start: Item) = startPlayback(start.uri, null)
+
+    fun playContext(ctx: Item, tracks: List<Item>, start: Item?) = startPlayback(ctx.uri, start)
+
     fun seek(sec: Int) {
         viewModelScope.launch {
-            if (!PlayerEngine.call("seek", JSONObject().put("ms", sec * 1000L))) soft(Unit) { SpotifyApi.seek(sec * 1000L) }
+            try {
+                PlayerEngine.call("seek", JSONObject().put("ms", sec * 1000L), 10_000)
+            } catch (e: PlayerException) {
+                Log.w(TAG, "seek failed", e)
+            }
         }
     }
 
@@ -363,24 +344,41 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         liked = on
         viewModelScope.launch {
             try {
-                if (!PlayerEngine.call("like", JSONObject().put("uri", "spotify:track:$id").put("on", on))) {
-                    SpotifyApi.setLiked(id, on)
-                }
+                PlayerEngine.call("like", JSONObject().put("uri", "spotify:track:$id").put("on", on), 15_000)
                 showToast(if (on) "Added to Liked songs" else "Removed from Liked songs", Icons.Rounded.Favorite)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // Web API refused (often rate limited): press the web player's own heart instead.
-                // Only for saving: on newer web players the saved button opens a menu instead of unsaving.
-                if (on) {
-                    PlayerEngine.js("var b=__wv.likeButton();if(b)b.click()")
-                    showToast("Added to Liked songs", Icons.Rounded.Favorite)
-                } else {
-                    liked = true
-                    showToast("Couldn't update Liked songs. Try again later.")
-                }
+            } catch (e: PlayerException) {
+                liked = !on
+                showToast("Couldn't update Liked songs: ${e.message}")
             }
         }
+    }
+
+    // ---- Player status (Settings) ----
+    /** Result of the last "Test playback" in Settings. */
+    var playerCheck by mutableStateOf<String?>(null)
+        private set
+
+    fun checkPlayer() {
+        playerCheck = "Checking…"
+        viewModelScope.launch {
+            playerCheck = try {
+                val o = JSONObject(PlayerEngine.call("status", timeoutMs = 20_000))
+                PlayerEngine.log("status: $o")
+                val drm = o.optJSONObject("drm")
+                when {
+                    o.optBoolean("anonymous") -> "Spotify's page isn't logged in."
+                    drm != null && !drm.optBoolean("ok", true) -> "Protected audio doesn't work here: ${drm.optString("error").take(100)}"
+                    else -> "Working. Spotify web player ${o.optString("version")}, ${o.optInt("operations")} operations known."
+                }
+            } catch (e: PlayerException) {
+                e.message
+            }
+        }
+    }
+
+    fun retryPlayer() {
+        PlayerEngine.reload()
+        refreshAll()
     }
 
     // ---- Settings ----
@@ -398,7 +396,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun logout() {
         PlaybackService.stop(getApplication())
         PlayerEngine.reset()
-        Pathfinder.forget()
         Session.clear()
         selectTab(Tab.HOME)
         showNow = false
@@ -408,6 +405,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         discover.value = Section()
         library.value = Section()
         query.value = ""
+        playerCheck = null
     }
 
     /** Phone side of QR login: scan the TV's code and send it this phone's sp_dc. */
