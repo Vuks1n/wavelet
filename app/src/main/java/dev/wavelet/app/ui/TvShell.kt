@@ -3,6 +3,7 @@ package dev.wavelet.app.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,7 +60,7 @@ private val tvTabs = listOf(
     Tab.SETTINGS to Icons.Rounded.Settings,
 )
 
-/** Android TV layout: glass side rail, shared content screens, now-playing bar at the bottom. D-pad driven. */
+/** Android TV layout: side rail, shared content screens, now-playing bar at the bottom. D-pad driven. */
 @Composable
 fun TvShell(vm: MainViewModel) {
     val now by PlayerEngine.state.collectAsState()
@@ -97,7 +98,7 @@ private fun Rail(vm: MainViewModel) {
     val c = LocalColors.current
     Column(Modifier.padding(start = 24.dp).fillMaxHeight(), verticalArrangement = Arrangement.Center) {
         Column(
-            Modifier.width(76.dp).glass(RoundedCornerShape(38.dp), floating = true).padding(vertical = 12.dp),
+            Modifier.width(76.dp).panel(RoundedCornerShape(50), high = true).padding(vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -109,15 +110,20 @@ private fun Rail(vm: MainViewModel) {
                         .size(54.dp)
                         .onFocusChanged { focused = it.isFocused }
                         .clip(CircleShape)
-                        .background(if (focused) Color.White else Color.Transparent)
+                        .background(
+                            when {
+                                focused -> Color.White
+                                current -> c.accent
+                                else -> Color.White.copy(alpha = 0.06f)
+                            },
+                        )
                         .clickable { vm.selectTab(t) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         icon, t.name.lowercase(),
                         tint = when {
-                            focused -> Color(0xFF111111)
-                            current -> c.accent
+                            focused || current -> OnAccent
                             else -> Color.White.copy(alpha = 0.7f)
                         },
                         modifier = Modifier.size(26.dp),
@@ -131,27 +137,28 @@ private fun Rail(vm: MainViewModel) {
 @Composable
 private fun TvPlayerBar(vm: MainViewModel, now: NowPlaying, modifier: Modifier) {
     val c = LocalColors.current
+    val shape = RoundedCornerShape(50)
     Row(
-        modifier.fillMaxWidth().height(78.dp).glass(RoundedCornerShape(50), 1.3f, floating = true).padding(horizontal = 12.dp),
+        modifier.fillMaxWidth().height(80.dp).clip(shape).background(tintedSurface()).border(1.dp, Hairline, shape).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        SpinningArt(now.art, Modifier.size(54.dp), now.playing)
+        Art(now.art, Modifier.size(56.dp), CircleShape)
         Column(Modifier.width(240.dp)) {
             Text(if (now.ad) "Advertisement" else now.title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(now.artist, fontSize = 14.sp, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         ProgressLine(if (now.dur > 0) now.pos / now.dur.toFloat() else 0f, if (now.ad) Amber else c.accent, Modifier.weight(1f))
         Text("${fmt(now.pos)} / ${fmt(now.dur)}", fontSize = 14.sp, color = Dim)
-        GlassButton(Icons.Rounded.SkipPrevious, "Previous", size = 52.dp) { PlayerEngine.prev() }
-        GlassButton(
+        RoundButton(Icons.Rounded.SkipPrevious, "Previous", size = 52.dp) { PlayerEngine.prev() }
+        RoundButton(
             if (now.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
             if (now.playing) "Pause" else "Play", size = 56.dp, strong = true,
         ) { PlayerEngine.toggle() }
-        GlassButton(Icons.Rounded.SkipNext, "Next", size = 52.dp) { PlayerEngine.next() }
-        GlassButton(
+        RoundButton(Icons.Rounded.SkipNext, "Next", size = 52.dp) { PlayerEngine.next() }
+        RoundButton(
             if (vm.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "Like", size = 52.dp,
-            tint = if (vm.liked) Pink else Color.White,
+            tint = if (vm.liked) c.accent else Color.White,
         ) { vm.toggleLike() }
     }
 }

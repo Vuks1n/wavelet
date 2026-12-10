@@ -45,15 +45,42 @@ object Prefs {
         dynamicColor.value = sp.getBoolean("dynamic_color", true)
         blocked.value = sp.getInt("blocked", 0)
         history.value = loadHistory()
-        loggedIn.value = spDc != null
+        // Builds before 0.2 had no "signed_in": there, having the cookie was being logged in.
+        loggedIn.value = sp.getBoolean("signed_in", spDc != null)
     }
 
-    /** The Spotify session cookie. Setting it to null means logged out. */
+    /**
+     * The app's copy of Spotify's session cookie: what a phone sends to a TV, and what is put back
+     * when the WebView lost its own. Null when it was never read. Being logged in is [loggedIn].
+     */
     var spDc: String?
         get() = sp.getString("sp_dc", null)
         set(v) {
             sp.edit().apply { if (v == null) remove("sp_dc") else putString("sp_dc", v) }.apply()
-            loggedIn.value = v != null
+        }
+
+    /** Logged in. [cookie] is the session cookie when it could be read. */
+    fun signIn(cookie: String?) {
+        sp.edit().apply {
+            putBoolean("signed_in", true)
+            if (cookie != null) putString("sp_dc", cookie)
+        }.apply()
+        loggedIn.value = true
+    }
+
+    fun signOut() {
+        sp.edit().putBoolean("signed_in", false).remove("sp_dc").remove("last_device").apply()
+        loggedIn.value = false
+    }
+
+    /**
+     * The Spotify device the web player registered as last time: {"id", "url", "seq"} as JSON text.
+     * The next start signs it off if the app was killed before the page could (see goodbye() in wavelet.js).
+     */
+    var lastDevice: String?
+        get() = sp.getString("last_device", null)
+        set(v) {
+            sp.edit().apply { if (v == null) remove("last_device") else putString("last_device", v) }.apply()
         }
 
     /** GraphQL operation hashes wavelet.js read from Spotify's files: {"build": "...", "ops": {...}}. */
@@ -98,9 +125,15 @@ object Prefs {
     }
 }
 
-/** The sp_dc cookie is the login. It's HttpOnly, so page JS can't read it, but CookieManager can. */
+/**
+ * Spotify's session cookie, sp_dc. It's HttpOnly, so page JS can't read it, but CookieManager can.
+ * A pasted or QR-received cookie logs the app in right away; a login with Spotify's page counts
+ * once the web player itself has a session (see PlayerEngine).
+ */
 object Session {
     private const val COOKIE_URL = "https://open.spotify.com"
+
+    private fun cookieLine(v: String) = "sp_dc=$v; Domain=.spotify.com; Path=/; Max-Age=31536000; Secure; HttpOnly"
 
     fun cookieSpDc(): String? {
         val all = try { CookieManager.getInstance().getCookie(COOKIE_URL) } catch (e: Exception) { null } ?: return null
@@ -113,7 +146,9 @@ object Session {
     /** The freshest copy: Spotify may rotate the cookie, so prefer the cookie jar. */
     fun current(): String? = cookieSpDc() ?: Prefs.spDc
 
+    /** Keeps the app's copy of the cookie fresh. Never logs in by itself: a cookie alone doesn't prove a session. */
     fun syncFromCookies() {
+        if (!Prefs.loggedIn.value) return
         val c = cookieSpDc()
         if (c != null && c != Prefs.spDc) Prefs.spDc = c
     }
@@ -128,17 +163,35 @@ object Session {
         val v = value.trim().removePrefix("sp_dc=")
         val cm = CookieManager.getInstance()
         cm.setAcceptCookie(true)
-        cm.setCookie(COOKIE_URL, "sp_dc=$v; Domain=.spotify.com; Path=/; Max-Age=31536000; Secure; HttpOnly") {
+        cm.setCookie(COOKIE_URL, cookieLine(v)) {
             cm.flush()
-            Prefs.spDc = v
+            Prefs.signIn(v)
+            done()
+        }
+    }
+
+    /** Puts a cookie the WebView lost back into its jar. Main thread only. */
+    fun restoreCookie(value: String, done: () -> Unit) {
+        val cm = CookieManager.getInstance()
+        cm.setAcceptCookie(true)
+        cm.setCookie(COOKIE_URL, cookieLine(value)) {
+            cm.flush()
+            done()
+        }
+    }
+
+    /** Forgets every cookie and everything pages stored, then calls [done]. Main thread only. */
+    fun wipeWeb(done: () -> Unit = {}) {
+        val cm = CookieManager.getInstance()
+        WebStorage.getInstance().deleteAllData()
+        cm.removeAllCookies {
+            cm.flush()
             done()
         }
     }
 
     fun clear() {
-        val cm = CookieManager.getInstance()
-        cm.removeAllCookies { cm.flush() }
-        WebStorage.getInstance().deleteAllData()
-        Prefs.spDc = null
+        wipeWeb()
+        Prefs.signOut()
     }
 }

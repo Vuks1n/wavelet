@@ -12,8 +12,8 @@ android {
         applicationId = "dev.wavelet.app"
         minSdk = 23 // Android 6.0
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 11
+        versionName = "0.5.0"
     }
 
     buildTypes {
@@ -61,6 +61,9 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     implementation("io.coil-kt:coil-compose:2.7.0")
+    // web/Relay.kt: sends the web player's Spotify Connect requests (Coil already brings OkHttp in).
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("org.brotli:dec:0.1.2") // unpacks "br" answers for the relay
     implementation("com.google.zxing:core:3.5.3") // QR code drawing on the TV
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0") // QR scanning on the phone
 }

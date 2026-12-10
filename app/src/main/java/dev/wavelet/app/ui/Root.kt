@@ -21,6 +21,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.wavelet.app.Prefs
+import dev.wavelet.app.share.ShareReceiver
+import dev.wavelet.app.web.LoginStage
 import dev.wavelet.app.web.PlayerEngine
 
 @Composable
@@ -29,7 +31,9 @@ fun WaveletRoot(tv: Boolean) {
     val loggedIn by Prefs.loggedIn.collectAsState()
     val now by PlayerEngine.state.collectAsState()
     val dynamic by Prefs.dynamicColor.collectAsState()
-    val colors = rememberAppColors(now.art, dynamic)
+    // A TV that a phone is playing on shows the phone's song, in its colors.
+    val incoming by ShareReceiver.session.collectAsState()
+    val colors = rememberAppColors(incoming?.now?.art?.takeIf { it.isNotEmpty() } ?: now.art, dynamic)
     val webLogin = !loggedIn && vm.webLogin
 
     WaveletTheme(colors, if (tv) TvDims else PhoneDims) {
@@ -37,7 +41,9 @@ fun WaveletRoot(tv: Boolean) {
             // One call site for both uses, so logging in with the web page keeps the same WebView
             // (and the page Spotify sent it to) as the hidden player.
             if (loggedIn || webLogin) EngineHost(login = webLogin)
+            val sent = incoming
             when {
+                tv && sent != null -> TvShareScreen(sent)
                 webLogin -> WebLoginScreen(vm)
                 !loggedIn -> if (tv) TvLoginScreen(vm) else PhoneLoginScreen(vm)
                 tv -> TvShell(vm)
@@ -55,19 +61,20 @@ fun WaveletRoot(tv: Boolean) {
  * transparent. Nothing in the app depends on how the page is laid out, the size only has to be a
  * normal desktop window so Spotify shows its regular player.
  *
- * With [login] it shows Spotify's login page under the bar of [WebLoginScreen]. It moves in front
- * of that screen once the page has drawn something, so the user sees a loading or error message
- * instead of a blank page.
+ * With [login] it shows Spotify's login page under the bar of [WebLoginScreen]. It is in front of
+ * that screen only while a login page with something on it is there ([LoginStage.SHOWN]). While a
+ * page loads, after it failed, and while the web player confirms the login, the user sees that
+ * screen's message instead of a blank page or Spotify's player.
  */
 @Composable
 private fun EngineHost(login: Boolean) {
     val generation by PlayerEngine.generation.collectAsState()
     val status by PlayerEngine.status.collectAsState()
-    val shown = login && status.painted && status.error == null
+    val shown = login && status.login == LoginStage.SHOWN
     key(generation) {
         AndroidView(
             factory = { ctx -> PlayerEngine.obtain(ctx) },
-            onRelease = { PlayerEngine.released() },
+            onRelease = { PlayerEngine.released(it) },
             modifier = if (login) {
                 Modifier
                     .zIndex(if (shown) 1f else 0f)

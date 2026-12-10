@@ -22,6 +22,7 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import dev.wavelet.app.HistoryEntry
 import dev.wavelet.app.Prefs
+import dev.wavelet.app.ScreenCache
 import dev.wavelet.app.Session
 import dev.wavelet.app.api.Category
 import dev.wavelet.app.api.Item
@@ -35,6 +36,7 @@ import dev.wavelet.app.web.Phase
 import dev.wavelet.app.web.PlayerException
 import dev.wavelet.app.web.PlayerEngine
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -44,6 +46,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.TimeZone
@@ -55,6 +58,17 @@ data class Section<T>(val loading: Boolean = true, val data: T? = null, val erro
 data class HomeData(val greeting: String?, val quick: List<Item>, val shelves: List<Shelf>)
 data class DiscoverData(val shelves: List<Shelf>, val categories: List<Category>)
 data class LibraryData(val playlists: List<Item>, val albums: List<Item>, val artists: List<Item>)
+data class QualityOption(val value: String, val label: String)
+
+/** What Spotify's own quality menu offers this account. [asked]: the page has answered at least once. */
+data class QualityState(
+    val loading: Boolean = false,
+    val asked: Boolean = false,
+    val options: List<QualityOption> = emptyList(),
+    val current: String = "",
+    val label: String = "",
+)
+
 data class ToastMsg(val text: String, val icon: ImageVector?, val id: Long = System.nanoTime())
 
 enum class LibFilter(val label: String) { PLAYLISTS("Playlists"), ALBUMS("Albums"), ARTISTS("Artists") }
@@ -76,6 +90,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var showNow by mutableStateOf(false)
     var showSettings by mutableStateOf(false)
+    /** The phone's "Play on TV" card. */
+    var showShare by mutableStateOf(false)
     var webLogin by mutableStateOf(false)
     var libFilter by mutableStateOf(LibFilter.PLAYLISTS)
     var liked by mutableStateOf(false)
@@ -95,6 +111,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var searchJob: Job? = null
 
     init {
+        viewModelScope.launch { dev.wavelet.app.share.ShareService.messages.collect { showToast(it) } }
         viewModelScope.launch {
             Prefs.loggedIn.collectLatest { loggedIn ->
                 if (loggedIn) {
@@ -108,7 +125,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 when (e) {
                     EngineEvent.LoggedOut -> if (Prefs.loggedIn.value) {
                         logout()
-                        showToast("Spotify didn't accept that login. The sp_dc cookie is wrong or expired: log in again.")
+                        showToast("Spotify says nobody is logged in. The login expired or wasn't accepted: log in again.")
                     }
                     EngineEvent.AdBlocked -> showToast("Skipping an audio ad", Icons.Rounded.Shield)
                 }
@@ -123,7 +140,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             query.debounce(350).distinctUntilChanged().collect { runSearch(it) }
         }
+        viewModelScope.launch {
+            // The player came back (it retries by itself, and when the network returns): fill the
+            // screens that failed while it was down.
+            PlayerEngine.status.map { it.phase }.distinctUntilChanged().collect { phase ->
+                if (phase == Phase.READY && Prefs.loggedIn.value) {
+                    if (home.value.failed()) loadHome()
+                    if (discover.value.failed()) loadDiscover()
+                    if (library.value.failed()) loadLibrary()
+                    if (detail != null && detailState.value.failed()) reloadDetail()
+                }
+            }
+        }
     }
+
+    private fun Section<*>.failed() = !loading && error != null
 
     // ---- Navigation ----
     fun selectTab(t: Tab) {
@@ -149,7 +180,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val d = detail ?: return
         detailJob?.cancel()
         detailState.value = Section()
-        detailJob = load(detailState) { items(page("tracks", JSONObject().put("uri", d.uri)).optJSONArray("items")) }
+        detailJob = load(detailState, "tracks:" + d.uri, { page("tracks", JSONObject().put("uri", d.uri)) }) { items(it.optJSONArray("items")) }
     }
 
     // ---- Loading ----
@@ -166,15 +197,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var moreShelves: List<Shelf> = emptyList()
 
     fun refreshAll() {
-        viewModelScope.launch {
-            loadHome().join()
-            loadDiscover()
-        }
+        loadHome()
+        loadDiscover()
         loadLibrary()
     }
 
-    fun loadHome(): Job = load(home) {
-        val o = page("home", JSONObject().put("timeZone", TimeZone.getDefault().id))
+    fun loadHome(): Job = load(home, "home", { page("home", JSONObject().put("timeZone", TimeZone.getDefault().id)) }) { o ->
         val arr = o.optJSONArray("shelves") ?: JSONArray()
         val shelves = (0 until arr.length()).mapNotNull { i ->
             val sh = arr.optJSONObject(i) ?: return@mapNotNull null
@@ -185,11 +213,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val quick = if (first != null && first.title.isBlank()) first.items else emptyList()
         val rest = shelves.filter { it.title.isNotBlank() }
         moreShelves = rest.drop(HOME_SHELVES)
+        // Discover shows the shelves Home has no room for: keep it in step.
+        discover.value.data?.let { d -> if (d.shelves != moreShelves) discover.value = discover.value.copy(data = d.copy(shelves = moreShelves)) }
         HomeData(o.optString("greeting").ifBlank { null }, quick, rest.take(HOME_SHELVES))
     }
 
-    fun loadDiscover() = load(discover) {
-        val arr = page("browse").optJSONArray("categories") ?: JSONArray()
+    fun loadDiscover() = load(discover, "browse", { page("browse") }) { o ->
+        val arr = o.optJSONArray("categories") ?: JSONArray()
         val categories = (0 until arr.length()).mapNotNull { i ->
             val c = arr.optJSONObject(i) ?: return@mapNotNull null
             Category(c.optString("id"), c.optString("name"), c.optString("image").ifEmpty { null })
@@ -197,22 +227,37 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         DiscoverData(moreShelves, categories)
     }
 
-    fun loadLibrary() = load(library) {
-        val o = page("library")
+    fun loadLibrary() = load(library, "library", { page("library") }) { o ->
         LibraryData(items(o.optJSONArray("playlists")), items(o.optJSONArray("albums")), items(o.optJSONArray("artists")))
     }
 
-    private fun <T> load(flow: MutableStateFlow<Section<T>>, block: suspend () -> T): Job = viewModelScope.launch {
-        flow.value = flow.value.copy(loading = true, error = null)
-        flow.value = try {
-            Section(false, block(), null)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "load failed", e)
-            Section(false, flow.value.data, friendly(e))
+    /**
+     * Fills one screen. What was saved the last time ([ScreenCache], under [key]) is shown at once,
+     * so the app has something on screen before Spotify's page has even started; the fresh answer
+     * from [fetch] replaces it when it arrives and is saved for the next time. [parse] turns either
+     * into what the screen shows.
+     */
+    private fun <T> load(flow: MutableStateFlow<Section<T>>, key: String, fetch: suspend () -> JSONObject, parse: (JSONObject) -> T): Job =
+        viewModelScope.launch {
+            flow.value = flow.value.copy(loading = true, error = null)
+            if (flow.value.data == null) {
+                val saved = withContext(Dispatchers.IO) { ScreenCache.read(key) }
+                val old = saved?.let { text -> try { parse(JSONObject(text)) } catch (e: Exception) { null } }
+                if (old != null && flow.value.data == null) flow.value = Section(true, old, null)
+            }
+            flow.value = try {
+                val fresh = fetch()
+                val data = parse(fresh)
+                // Not after a log-out that happened meanwhile: the next account must not see it.
+                if (Prefs.loggedIn.value) withContext(Dispatchers.IO) { ScreenCache.write(key, fresh.toString()) }
+                Section(false, data, null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "load failed", e)
+                Section(false, flow.value.data, friendly(e))
+            }
         }
-    }
 
     private fun friendly(e: Exception): String = when (e) {
         is PlayerException -> e.message ?: "Spotify's player didn't answer."
@@ -294,10 +339,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val args = JSONObject().put("context", context)
             if (track != null && track.uri != context) args.put("track", track.uri)
             try {
-                val r = JSONObject(PlayerEngine.call("play", args, 45_000))
+                val r = JSONObject(PlayerEngine.call("play", args, 60_000))
                 if (!r.optBoolean("started")) {
                     PlayerEngine.log("play did not start: $r")
                     showToast(whyNotPlaying(r))
+                } else if (args.has("track") && !r.optBoolean("picked", true)) {
+                    showToast("Spotify wouldn't start at that song, so the list plays in its own order.")
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -311,15 +358,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun whyNotPlaying(r: JSONObject): String {
         val drm = r.optJSONObject("drm")
         val device = r.optJSONObject("device")
+        val relay = r.optJSONObject("relay")
+        val refused = r.optInt("refused")
         return when {
+            // The page's player is off because the keys for protected audio can't be made: no command was sent.
+            r.optBoolean("off") ->
+                PlayerEngine.protectedAudioNote
+                    ?: ("This device can't make the keys for Spotify's protected audio, so nothing can play here yet. " +
+                        "Settings › Player › Copy details says why.")
+            // The device has Widevine, but the page couldn't open it: updating WebView doesn't help there.
+            drm != null && !drm.optBoolean("ok", true) && "MediaCrypto" in drm.optString("error") ->
+                "Protected audio couldn't start on this device (${drm.optString("error").take(80)}). " +
+                    "Restart the player in Settings › Player; if it keeps happening, send Copy details."
             drm != null && !drm.optBoolean("ok", true) ->
                 "This device can't play Spotify's protected audio (${drm.optString("error").take(80)}). " +
                     "Update Android System WebView in the Play Store."
             r.optBoolean("ad") -> "Spotify is playing an ad first. Your music starts right after."
+            refused != 0 -> "Spotify refused to play that on this account (code $refused). Try another song or list."
             device != null && device.optBoolean("disabled") ->
                 "Spotify's player switched itself off on this device, so nothing can play. See Settings › Player."
             device != null && device.optString("elsewhere").isNotEmpty() ->
                 "Spotify is still playing on ${device.optString("elsewhere")}. Tap play again to move it here."
+            r.optBoolean("lost") || (relay != null && relay.optString("mode") == "on" && !relay.optBoolean("joined")) ->
+                "Spotify doesn't know this device yet. Try again in a few seconds, or restart the player in Settings."
             r.optBoolean("playing") -> "Spotify accepted it, but no sound has started yet. Check your connection."
             else -> "Spotify didn't start playing. See Settings › Player for details."
         }
@@ -370,10 +431,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val o = JSONObject(PlayerEngine.call("status", timeoutMs = 20_000))
                 PlayerEngine.log("status: $o")
                 val drm = o.optJSONObject("drm")
+                val relay = o.optJSONObject("relay")
                 when {
                     o.optBoolean("anonymous") -> "Spotify's page isn't logged in."
-                    drm != null && !drm.optBoolean("ok", true) -> "Protected audio doesn't work here: ${drm.optString("error").take(100)}"
+                    drm != null && !drm.optBoolean("ok", true) -> {
+                        // Looks at the device's Widevine outside of the WebView; the findings land in Copy details.
+                        PlayerEngine.checkWidevine()
+                        PlayerEngine.protectedAudioNote
+                            ?: "Protected audio doesn't work here: ${drm.optString("error").take(100)}. Copy details has more in a few seconds."
+                    }
                     o.optJSONObject("device")?.optBoolean("disabled") == true -> "Spotify's player switched itself off on this device."
+                    relay != null && relay.optString("mode") == "on" && !relay.optBoolean("registered") ->
+                        "The page is up, but Spotify hasn't registered it as a device yet. Try again in a moment."
                     else -> "Working. Spotify web player ${o.optString("version")}, ${o.optInt("operations")} operations known."
                 }
             } catch (e: PlayerException) {
@@ -385,6 +454,58 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun retryPlayer() {
         PlayerEngine.reload()
         refreshAll()
+    }
+
+    // ---- Audio quality ----
+    // The choices are Spotify's own (its web player's Settings page, read by wavelet.js): the app
+    // shows what the account is offered and picks there. Free accounts are offered nothing.
+    var quality by mutableStateOf(QualityState())
+        private set
+    var qualityOpen by mutableStateOf(false)
+
+    private fun qualityFrom(o: JSONObject): QualityState {
+        val arr = o.optJSONArray("available") ?: JSONArray()
+        val options = (0 until arr.length()).mapNotNull { i ->
+            val x = arr.optJSONObject(i) ?: return@mapNotNull null
+            QualityOption(x.optString("value"), x.optString("label").ifBlank { x.optString("value") })
+        }
+        return QualityState(false, true, options, o.optString("current"), o.optString("label"))
+    }
+
+    fun loadQuality() {
+        if (quality.loading) return
+        quality = quality.copy(loading = true)
+        viewModelScope.launch {
+            quality = try {
+                qualityFrom(JSONObject(PlayerEngine.call("quality", JSONObject(), 30_000)))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                PlayerEngine.log("quality: ${e.message}")
+                quality.copy(loading = false)
+            }
+        }
+    }
+
+    fun pickQuality(option: QualityOption) {
+        if (quality.loading) return
+        quality = quality.copy(loading = true)
+        viewModelScope.launch {
+            try {
+                val o = JSONObject(PlayerEngine.call("setQuality", JSONObject().put("value", option.value), 30_000))
+                quality = qualityFrom(o)
+                qualityOpen = false
+                showToast(
+                    if (o.optBoolean("ok")) "Audio quality: ${option.label}. It applies from the next song."
+                    else "Spotify's player didn't take that choice.",
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                quality = quality.copy(loading = false)
+                showToast("Couldn't change the quality: " + friendly(e))
+            }
+        }
     }
 
     // ---- Settings ----
@@ -403,6 +524,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         PlaybackService.stop(getApplication())
         PlayerEngine.reset()
         Session.clear()
+        ScreenCache.clear()
+        moreShelves = emptyList()
         selectTab(Tab.HOME)
         showNow = false
         showSettings = false
@@ -412,6 +535,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         library.value = Section()
         query.value = ""
         playerCheck = null
+        quality = QualityState()
+        qualityOpen = false
     }
 
     /** Phone side of QR login: scan the TV's code and send it this phone's sp_dc. */
@@ -431,7 +556,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         viewModelScope.launch {
-            val error = PairClient.send(raw, sp)
+            val error = PairClient.send(getApplication(), raw, sp)
             showToast(error ?: "Your TV is logged in", if (error == null) Icons.Rounded.Tv else null)
         }
     }

@@ -1,0 +1,7 @@
+{
+  "name": "wavelet-page-script-test",
+  "private": true,
+  "description": "Runs assets/wavelet.js in Chromium against a made-up Spotify page. See AGENTS.md, Testing wavelet.js.",
+  "scripts": { "test": "node test_page.js" },
+  "dependencies": { "acorn": "^8.12.0", "playwright": "^1.48.0" }
+}

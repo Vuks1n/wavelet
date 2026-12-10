@@ -1,0 +1,66 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#2a2c2e;font-family:Roboto,"Helvetica Neue",Arial,sans-serif;color:#fff;display:flex;gap:40px;padding:40px;width:880px}
+.phone{width:380px;height:800px;border-radius:44px;background:#060707;position:relative;overflow:hidden;flex:none}
+.glow{position:absolute;border-radius:50%;filter:blur(0)}
+.g1{left:-140px;top:-160px;width:480px;height:480px;background:radial-gradient(closest-side,rgba(198,244,50,.34),rgba(198,244,50,0))}
+.g2{right:-200px;top:230px;width:460px;height:460px;background:radial-gradient(closest-side,rgba(60,190,120,.20),rgba(60,190,120,0))}
+.pad{position:absolute;inset:0;padding:52px 20px 0}
+h1{font-size:32px;font-weight:800;letter-spacing:-.8px}
+.top{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}
+.rb{width:44px;height:44px;border-radius:50%;background:#1a1c1d;border:1px solid rgba(255,255,255,.10);display:flex;align-items:center;justify-content:center;font-size:18px}
+.frost{background:linear-gradient(180deg,rgba(255,255,255,.11),rgba(255,255,255,.04));border:1px solid rgba(255,255,255,.12)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tile{height:60px;border-radius:20px;display:flex;align-items:center;padding:6px;font-size:13px;font-weight:600}
+.tile i{width:48px;height:48px;border-radius:14px;margin-right:10px;flex:none}
+h2{font-size:20px;font-weight:700;margin:24px 0 12px}
+.row{display:flex;gap:12px}
+.card{width:144px;flex:none}.card i{display:block;width:144px;height:144px;border-radius:24px}
+.card b{display:block;font-size:14px;margin-top:9px}.card span{font-size:12px;color:rgba(255,255,255,.6)}
+.a{background:linear-gradient(135deg,#c6f432,#1f6b3a)}.b{background:linear-gradient(135deg,#ff9a5a,#7a2b1f)}.c{background:linear-gradient(135deg,#6bd6e8,#1d3c6b)}.d{background:linear-gradient(135deg,#c79bff,#3a2378)}
+.dock{position:absolute;left:16px;right:16px;bottom:22px}
+.mini{height:64px;border-radius:40px;background:#17191a;border:1px solid rgba(255,255,255,.10);display:flex;align-items:center;padding:0 8px;margin-bottom:10px}
+.ring{width:50px;height:50px;border-radius:50%;background:conic-gradient(#c6f432 0 38%,rgba(255,255,255,.14) 38% 100%);display:flex;align-items:center;justify-content:center}
+.ring i{width:44px;height:44px;border-radius:50%;border:2px solid #17191a}
+.mini .t{flex:1;margin-left:10px;font-size:14px;font-weight:600}.mini .t span{display:block;font-size:12px;font-weight:400;color:rgba(255,255,255,.6)}
+.play{width:44px;height:44px;border-radius:50%;background:#c6f432;color:#0c1200;display:flex;align-items:center;justify-content:center;font-size:17px}
+.nav{height:68px;border-radius:40px;background:#111213;border:1px solid rgba(255,255,255,.10);display:flex;align-items:center;justify-content:space-between;padding:0 10px}
+.nav .o{width:48px;height:48px;border-radius:50%;background:rgba(255,255,255,.06);display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,.7);font-size:18px}
+.nav .on{height:48px;border-radius:30px;background:#c6f432;color:#0c1200;display:flex;align-items:center;padding:0 18px;font-weight:700;font-size:14px;gap:8px}
+.np .g1{left:-120px;top:-120px;width:620px;height:620px;background:radial-gradient(closest-side,rgba(255,154,90,.42),rgba(255,154,90,0))}
+.lab{font-size:11px;letter-spacing:1.6px;color:rgba(255,255,255,.6);text-align:center}
+.art{width:340px;height:340px;border-radius:36px;margin:22px 0 24px}
+.tt{display:flex;align-items:center;justify-content:space-between}
+.tt b{font-size:26px;font-weight:800;letter-spacing:-.5px}.tt span{display:block;color:rgba(255,255,255,.6);font-size:16px}
+.bar{height:5px;border-radius:5px;background:rgba(255,255,255,.16);margin:22px 0 8px;position:relative}
+.bar u{position:absolute;left:0;top:0;bottom:0;width:38%;background:#c6f432;border-radius:5px}
+.bar s{position:absolute;left:38%;top:-5px;width:15px;height:15px;margin-left:-7px;border-radius:50%;background:#fff}
+.tm{display:flex;justify-content:space-between;font-size:12px;color:rgba(255,255,255,.45)}
+.ctl{display:flex;align-items:center;justify-content:space-between;margin-top:18px}
+.ctl .big{width:80px;height:80px;border-radius:50%;background:#c6f432;color:#0c1200;display:flex;align-items:center;justify-content:center;font-size:30px}
+.ctl .md{width:58px;height:58px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:20px}
+.ctl .sm{font-size:18px;color:rgba(255,255,255,.5);width:40px;text-align:center}
+.pills{display:flex;justify-content:space-between;margin-top:20px}
+.pill{height:42px;border-radius:30px;background:#1a1c1d;border:1px solid rgba(255,255,255,.10);padding:0 16px;display:flex;align-items:center;font-size:13px;font-weight:600}
+</style></head><body>
+<div class="phone"><div class="glow g1"></div><div class="glow g2"></div><div class="pad">
+<div class="top"><h1>Good evening</h1><div class="rb">⚙</div></div>
+<div class="grid">
+<div class="tile frost"><i class="a"></i>Liked songs</div><div class="tile frost"><i class="b"></i>Late night</div>
+<div class="tile frost"><i class="c"></i>Daily mix 1</div><div class="tile frost"><i class="d"></i>Focus</div>
+<div class="tile frost"><i class="b"></i>Road trip</div><div class="tile frost"><i class="a"></i>Gym</div></div>
+<h2>Made for you</h2><div class="row"><div class="card"><i class="c"></i><b>Discover weekly</b><span>Playlist</span></div><div class="card"><i class="d"></i><b>Release radar</b><span>Playlist</span></div><div class="card"><i class="a"></i><b>Chill</b><span>Playlist</span></div></div>
+<h2>Recently played</h2><div class="row"><div class="card"><i class="b"></i></div><div class="card"><i class="a"></i></div><div class="card"><i class="c"></i></div></div>
+</div><div class="dock">
+<div class="mini"><div class="ring"><i class="b"></i></div><div class="t">Midnight drive<span>Nova Lane</span></div><div class="play">❚❚</div><div style="width:44px;text-align:center;font-size:16px">▶▶</div></div>
+<div class="nav"><div class="on">⌂ Home</div><div class="o">✦</div><div class="o">⌕</div><div class="o">▤</div></div>
+</div></div>
+<div class="phone np"><div class="glow g1"></div><div class="pad">
+<div class="top"><div class="rb">⌄</div><div><div class="lab">PLAYING ON</div><div style="font-size:14px;font-weight:600;text-align:center">This phone</div></div><div class="rb">⚙</div></div>
+<div class="art b"></div>
+<div class="tt"><div><b>Midnight drive</b><span>Nova Lane</span></div><div class="rb" style="width:48px;height:48px;color:#c6f432">♥</div></div>
+<div class="bar"><u></u><s></s></div><div class="tm"><span>1:24</span><span>-2:18</span></div>
+<div class="ctl"><div class="sm" style="color:#c6f432">⤮</div><div class="md frost">◀◀</div><div class="big">❚❚</div><div class="md frost">▶▶</div><div class="sm">↻</div></div>
+<div class="pills"><div class="pill">This phone</div><div class="pill" style="color:#c6f432">12 ads skipped</div></div>
+</div></div>
+</body></html>

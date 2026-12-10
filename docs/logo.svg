@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 108 108">
+  <title>Wavelet</title>
+  <rect x="6" y="6" width="96" height="96" rx="26" fill="#120D24"/>
+  <rect x="33" y="46" width="7" height="16" rx="3.5" fill="#B9A8FF"/>
+  <rect x="44" y="36" width="7" height="36" rx="3.5" fill="#FF7AB6"/>
+  <rect x="55" y="30" width="7" height="48" rx="3.5" fill="#FFB36B"/>
+  <rect x="66" y="40" width="7" height="28" rx="3.5" fill="#6BE3FF"/>
+</svg>

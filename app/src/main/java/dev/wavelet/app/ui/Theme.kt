@@ -9,9 +9,9 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -35,7 +35,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
@@ -51,10 +50,22 @@ import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.max
 
-/** Accent plus the three background blob colors. With dynamic color on, these come from the album art. */
+/**
+ * [accent] is the color of the buttons and marks. [b1] and [b2] are the two soft glows behind every
+ * screen, [b1] also lights the now-playing screen, and all three fill covers that have no picture.
+ * Lime and green by default. With dynamic color on, all four come from the album art: its main
+ * color, or white and grey when the cover has no color to speak of.
+ */
 data class AppColors(val accent: Color, val b1: Color, val b2: Color, val b3: Color)
 
-val DefaultColors = AppColors(Color(0xFFB9A8FF), Color(0xFF5B3FE0), Color(0xFFD2468F), Color(0xFF2A5FC9))
+val Lime = Color(0xFFC6F432)
+val DefaultColors = AppColors(Lime, Color(0xFFA9D62C), Color(0xFF3CBE78), Color(0xFF2B8C8C))
+
+// The fixed part of the look: a black page, the solid grey of bars and buttons, and a hairline around them.
+val Bg = Color(0xFF060707)
+val Surface = Color(0xFF111213)
+val SurfaceHigh = Color(0xFF1A1C1D)
+val Hairline = Color.White.copy(alpha = 0.10f)
 val LocalColors = compositionLocalOf { DefaultColors }
 
 /** Sizes that differ between phone and TV. */
@@ -70,14 +81,14 @@ data class Dims(
     val row: Dp,
 )
 
-val PhoneDims = Dims(false, 148.dp, 20.dp, 18.dp, 32.sp, 21.sp, 14.sp, 12.sp, 52.dp)
-val TvDims = Dims(true, 168.dp, 36.dp, 20.dp, 34.sp, 22.sp, 16.sp, 13.sp, 56.dp)
+val PhoneDims = Dims(false, 144.dp, 20.dp, 24.dp, 32.sp, 20.sp, 14.sp, 12.sp, 54.dp)
+val TvDims = Dims(true, 168.dp, 36.dp, 26.dp, 34.sp, 22.sp, 16.sp, 13.sp, 56.dp)
 val LocalDims = staticCompositionLocalOf { PhoneDims }
 
-val Dim = Color.White.copy(alpha = 0.6f)
+val Dim = Color.White.copy(alpha = 0.62f)
 val Faint = Color.White.copy(alpha = 0.42f)
-val OnAccent = Color(0xFF120D24)
-val Green = Color(0xFF34C759)
+val OnAccent = Color(0xFF0C1200)
+val Green = Color(0xFF5EDC8A)
 val Amber = Color(0xFFFFB340)
 val Pink = Color(0xFFFF6B9A)
 
@@ -86,9 +97,9 @@ fun WaveletTheme(colors: AppColors, dims: Dims, content: @Composable () -> Unit)
     val scheme = darkColorScheme(
         primary = colors.accent,
         onPrimary = OnAccent,
-        background = Color.Black,
+        background = Bg,
         onBackground = Color.White,
-        surface = Color(0xFF141418),
+        surface = Surface,
         onSurface = Color.White,
     )
     MaterialTheme(colorScheme = scheme) {
@@ -101,7 +112,7 @@ fun WaveletTheme(colors: AppColors, dims: Dims, content: @Composable () -> Unit)
     }
 }
 
-/** Picks colors from the album art (when enabled) and animates between them. */
+/** Picks the colors from the album art (when enabled) and animates between them. */
 @Composable
 fun rememberAppColors(art: String, enabled: Boolean): AppColors {
     val ctx = LocalContext.current
@@ -125,18 +136,30 @@ fun rememberAppColors(art: String, enabled: Boolean): AppColors {
 }
 
 private fun fromPalette(p: Palette): AppColors {
-    // Grey or washed-out covers would turn the whole app grey: keep the default colors then.
     val swatches = listOfNotNull(p.vibrantSwatch, p.lightVibrantSwatch, p.darkVibrantSwatch, p.mutedSwatch, p.dominantSwatch)
     val colorful = swatches.filter { it.hsl[1] > 0.18f && it.hsl[2] in 0.12f..0.9f }.sortedByDescending { it.population * it.hsl[1] }
-    val main = colorful.firstOrNull() ?: return DefaultColors
+    val main = colorful.firstOrNull() ?: return greys(p)
     val second = colorful.firstOrNull { hueGap(it.hsl[0], main.hsl[0]) > 25f } ?: main
     val third = colorful.firstOrNull { it !== main && it !== second } ?: second
     return AppColors(
-        accent = tone(main.hsl, sat = 0.9f, light = 0.78f),
-        b1 = tone(main.hsl, sat = 0.75f, light = 0.45f),
-        b2 = tone(second.hsl, sat = 0.7f, light = 0.38f, hueShift = if (second === main) 28f else 0f),
+        // Bright enough that the dark icons and words on it stay easy to read, whatever the hue.
+        accent = tone(main.hsl, sat = 0.92f, light = 0.72f),
+        b1 = tone(main.hsl, sat = 0.7f, light = 0.5f),
+        b2 = tone(second.hsl, sat = 0.7f, light = 0.42f, hueShift = if (second === main) 28f else 0f),
         b3 = tone(third.hsl, sat = 0.7f, light = 0.42f, hueShift = if (third === second) -32f else 0f),
     )
+}
+
+/**
+ * A black-and-white or washed-out cover: white buttons and a soft grey light, keeping whatever
+ * faint tint the cover has. Lime here would have nothing to do with the picture.
+ */
+private fun greys(p: Palette): AppColors {
+    val main = p.dominantSwatch ?: p.swatches.maxByOrNull { it.population } ?: return DefaultColors
+    val h = main.hsl[0]
+    val s = main.hsl[1].coerceAtMost(0.10f)
+    fun grey(sat: Float, light: Float) = Color(ColorUtils.HSLToColor(floatArrayOf(h, sat, light)))
+    return AppColors(accent = grey(s * 0.5f, 0.92f), b1 = grey(s, 0.58f), b2 = grey(s, 0.40f), b3 = grey(s, 0.30f))
 }
 
 private fun hueGap(a: Float, b: Float): Float {
@@ -144,52 +167,24 @@ private fun hueGap(a: Float, b: Float): Float {
     return if (d > 180f) 360f - d else d
 }
 
-/** Same hue as the cover, but saturated and bright enough to glow behind the glass. */
+/** Same hue as the cover, but saturated and bright enough to tint the page and the player bars. */
 private fun tone(hsl: FloatArray, sat: Float, light: Float, hueShift: Float = 0f): Color {
     val h = ((hsl[0] + hueShift) % 360f + 360f) % 360f
     return Color(ColorUtils.HSLToColor(floatArrayOf(h, max(hsl[1], sat), light)))
 }
 
+private val Frost = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.11f), Color.White.copy(alpha = 0.04f)))
+private val FrostEdge = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.06f)))
+
 /**
- * "Liquid glass" surface, drawn in layers:
- * a smoky tint so text stays readable, a soft white wash, a specular sheen from the top-left,
- * and a rim that is bright at the top-left edge and catches light again at the bottom-right.
- * Real backdrop blur isn't available on Android 6-11, so the background blobs are pre-softened instead.
- * [floating] is for bars that sit over scrolling content (tab bar, mini player): more opaque so
- * covers scrolling underneath don't turn into noise.
+ * The two surfaces of the app. Plain: a frosted card, a faint white sheet that lets the page's glow
+ * through. For things that scroll with the page (tiles, groups, message boxes). [high]: solid dark
+ * grey with a hairline, for controls and for anything that floats over scrolling content (round
+ * buttons, quiet pills, fields, the toast), so what passes underneath never shows through.
  */
-fun Modifier.glass(shape: Shape, strength: Float = 1f, floating: Boolean = false): Modifier = this
-    .clip(shape)
-    .background(Color(0xFF0C0A16).copy(alpha = if (floating) 0.62f else 0.22f))
-    .drawWithCache {
-        val k = strength.coerceIn(0.5f, 2f)
-        val m = max(size.width, size.height)
-        val wash = Brush.verticalGradient(
-            listOf(Color.White.copy(alpha = 0.13f * k), Color.White.copy(alpha = 0.04f * k), Color.White.copy(alpha = 0.07f * k)),
-        )
-        val sheen = Brush.radialGradient(
-            listOf(Color.White.copy(alpha = 0.16f * k), Color.White.copy(alpha = 0f)),
-            center = Offset(size.width * 0.22f, 0f),
-            radius = m * 0.7f,
-        )
-        val rim = Brush.linearGradient(
-            0f to Color.White.copy(alpha = 0.85f),
-            0.3f to Color.White.copy(alpha = 0.18f),
-            0.6f to Color.White.copy(alpha = 0.06f),
-            1f to Color.White.copy(alpha = 0.45f),
-            start = Offset.Zero,
-            end = Offset(size.width, size.height),
-        )
-        val outline = shape.createOutline(size, layoutDirection, this)
-        // The outline is clipped by the shape, so only the inner half of the stroke shows.
-        val stroke = Stroke(width = 1.6.dp.toPx())
-        onDrawWithContent {
-            drawRect(wash)
-            drawRect(sheen)
-            drawContent()
-            drawOutline(outline, rim, style = stroke)
-        }
-    }
+fun Modifier.panel(shape: Shape, high: Boolean = false): Modifier =
+    if (high) this.clip(shape).background(SurfaceHigh).border(1.dp, Hairline, shape)
+    else this.clip(shape).background(Frost).border(1.dp, FrostEdge, shape)
 
 /** TV remote focus: grow a little and draw a white ring. No-op look on touch screens. Put it before clickable. */
 fun Modifier.focusRing(shape: Shape, scale: Float = 1.06f): Modifier = composed {
@@ -204,50 +199,24 @@ fun Modifier.focusRing(shape: Shape, scale: Float = 1.06f): Modifier = composed 
         .then(if (focused) Modifier.border(3.dp, Color.White, shape) else Modifier)
 }
 
-/** Slowly drifting soft color blobs behind everything. */
+/** The page: black, with two soft glows in the current colors. Still, so it costs nothing to draw. */
 @Composable
 fun AppBackground(modifier: Modifier = Modifier) {
     val c = LocalColors.current
-    val t = rememberInfiniteTransition(label = "bg")
-    val a by t.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(22_000, easing = LinearEasing), RepeatMode.Reverse),
-        label = "drift",
+    Box(
+        modifier.fillMaxSize().background(Bg).drawWithCache {
+            val w = size.width
+            val h = size.height
+            val one = Brush.radialGradient(listOf(c.b1.copy(alpha = 0.42f), Color.Transparent), Offset(w * 0.15f, h * 0.06f), w * 0.78f)
+            val two = Brush.radialGradient(listOf(c.b2.copy(alpha = 0.24f), Color.Transparent), Offset(w * 1.05f, h * 0.56f), w * 0.7f)
+            onDrawBehind {
+                drawRect(one)
+                drawRect(two)
+            }
+        },
     )
-    val b by t.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(31_000, easing = LinearEasing), RepeatMode.Reverse),
-        label = "drift2",
-    )
-    Canvas(modifier.fillMaxSize().background(Color(0xFF07060C))) {
-        val w = size.width
-        val h = size.height
-        val m = max(w, h)
-        fun blob(color: Color, x: Float, y: Float, r: Float) {
-            val center = Offset(x, y)
-            drawCircle(
-                Brush.radialGradient(
-                    0f to color,
-                    0.45f to color.copy(alpha = 0.55f),
-                    1f to color.copy(alpha = 0f),
-                    center = center,
-                    radius = r,
-                ),
-                r,
-                center,
-            )
-        }
-        blob(c.b1, w * (0.1f + 0.25f * a), h * (0.08f + 0.1f * a), m * 0.6f)
-        blob(c.b2, w * (1f - 0.3f * a), h * (0.4f + 0.12f * a), m * 0.55f)
-        blob(c.b3, w * (0.25f + 0.35f * a), h * (0.95f - 0.15f * a), m * 0.6f)
-        blob(lerp(c.b1, c.b3, 0.5f), w * (0.75f - 0.4f * b), h * (0.72f - 0.3f * b), m * 0.38f)
-        // Darken toward the bottom so text and the floating bars stay readable, but keep the color.
-        drawRect(
-            Brush.verticalGradient(
-                listOf(Color.Black.copy(alpha = 0.05f), Color.Black.copy(alpha = 0.3f), Color.Black.copy(alpha = 0.6f)),
-            ),
-        )
-    }
 }
+
+/** The solid color of the bars that float over content (mini player, TV player bar), with a touch of the current color. */
+@Composable
+fun tintedSurface(): Color = lerp(Color(0xFF17191A), LocalColors.current.b1, 0.08f)

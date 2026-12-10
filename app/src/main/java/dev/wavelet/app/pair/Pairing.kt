@@ -1,7 +1,11 @@
 package dev.wavelet.app.pair
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -20,6 +24,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
@@ -40,6 +45,57 @@ import kotlin.concurrent.thread
  * The TV checks the one-time code, stores sp_dc in its cookie jar and is logged in.
  * The code only lives while the TV login screen is open.
  */
+
+/**
+ * Which of the device's networks is the home network (Wi-Fi or cable) and whether a VPN is on.
+ *
+ * With a VPN connected a device has two addresses: the VPN's, which nobody at home can reach, and
+ * its own on the home network. QR login is between a phone and a TV in the same home, so it uses
+ * the home network on both sides, and everything else (Spotify, music) keeps going through the VPN.
+ */
+object Lan {
+    private fun manager(ctx: Context) = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+
+    @Suppress("DEPRECATION")
+    private fun networks(ctx: Context): List<Pair<Network, NetworkCapabilities>> = try {
+        val cm = manager(ctx)
+        cm.allNetworks.mapNotNull { n -> cm.getNetworkCapabilities(n)?.let { n to it } }
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    fun vpnOn(ctx: Context): Boolean = networks(ctx).any { it.second.hasTransport(NetworkCapabilities.TRANSPORT_VPN) }
+
+    /** The Wi-Fi or cable network itself, never the VPN on top of it. Null when there is none. */
+    fun home(ctx: Context): Network? = networks(ctx).firstOrNull { (_, caps) ->
+        !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+            (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+    }?.first
+
+    /** This device's address on the home network. */
+    fun address(ctx: Context): InetAddress? {
+        try {
+            val net = home(ctx)
+            val found = net?.let { manager(ctx).getLinkProperties(it) }?.linkAddresses?.map { it.address }
+                ?.firstOrNull { it is Inet4Address && it.isSiteLocalAddress }
+            if (found != null) return found
+        } catch (e: Exception) {
+            // ask the interfaces instead
+        }
+        return try {
+            NetworkInterface.getNetworkInterfaces().toList()
+                // Not a tunnel: that is the VPN's address, which the phone can't reach.
+                .filter { it.isUp && !it.isLoopback && !it.isPointToPoint && !TUNNEL.containsMatchIn(it.name) }
+                .sortedBy { if (it.name.startsWith("wlan") || it.name.startsWith("eth")) 0 else 1 }
+                .flatMap { it.inetAddresses.toList() }
+                .firstOrNull { it is Inet4Address && it.isSiteLocalAddress }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private val TUNNEL = Regex("^(tun|tap|ppp|wg|ipsec|utun|vpn)")
+}
 
 object Qr {
     fun bitmap(text: String, size: Int): Bitmap {
@@ -63,10 +119,18 @@ class PairServer(private val onLogin: (String) -> Unit) {
     @Volatile private var running = false
     private val main = Handler(Looper.getMainLooper())
 
-    /** Starts listening. Returns the URL to put in the QR code, or null when the TV has no network. */
-    fun start(): String? {
-        val ip = lanIp() ?: return null
-        val s = try { ServerSocket(PORT) } catch (e: IOException) { ServerSocket(0) }
+    /**
+     * Starts listening on the TV's home-network address (also with a VPN on, see [Lan]). Returns
+     * the URL to put in the QR code, or null when the TV has no home network.
+     */
+    fun start(ctx: Context): String? {
+        val addr = Lan.address(ctx) ?: return null
+        val ip = addr.hostAddress ?: return null
+        val s = try {
+            ServerSocket(PORT, 16, addr)
+        } catch (e: IOException) {
+            try { ServerSocket(PORT) } catch (e2: IOException) { ServerSocket(0) }
+        }
         server = s
         running = true
         thread(name = "pair-server", isDaemon = true) {
@@ -184,47 +248,61 @@ class PairServer(private val onLogin: (String) -> Unit) {
         </script></body></html>
     """.trimIndent()
 
-    private fun lanIp(): String? = try {
-        NetworkInterface.getNetworkInterfaces().toList()
-            .filter { it.isUp && !it.isLoopback }
-            .sortedBy { if (it.name.startsWith("wlan") || it.name.startsWith("eth")) 0 else 1 }
-            .flatMap { it.inetAddresses.toList() }
-            .firstOrNull { it is Inet4Address && it.isSiteLocalAddress }
-            ?.hostAddress
-    } catch (e: Exception) {
-        null
-    }
 }
 
 object PairClient {
     /** Sends this phone's sp_dc to the TV whose QR code was scanned. Returns an error message, or null on success. */
-    suspend fun send(scanned: String, spDc: String): String? = withContext(Dispatchers.IO) {
+    suspend fun send(ctx: Context, scanned: String, spDc: String): String? = withContext(Dispatchers.IO) {
         val uri = Uri.parse(scanned.trim())
         val code = uri.getQueryParameter("c")
         if (uri.scheme != "http" || uri.host.isNullOrEmpty() || uri.path != "/pair" || code.isNullOrEmpty()) {
             return@withContext "That isn't a Wavelet TV code."
         }
         val port = if (uri.port > 0) uri.port else 80
-        try {
-            val c = URL("http://${uri.host}:$port/pair").openConnection() as HttpURLConnection
+        val url = URL("http://${uri.host}:$port/pair")
+        val vpn = Lan.vpnOn(ctx)
+        // With a VPN on, the phone's normal route to the TV leads into the VPN and nowhere. Go
+        // straight over Wi-Fi first; a VPN that doesn't let apps do that gets the normal way after.
+        val ways = ArrayList<() -> HttpURLConnection>()
+        if (vpn) Lan.home(ctx)?.let { wifi -> ways += { wifi.openConnection(url) as HttpURLConnection } }
+        ways += { url.openConnection() as HttpURLConnection }
+        var answer: String? = null
+        for ((i, open) in ways.withIndex()) {
             try {
-                c.requestMethod = "POST"
-                c.connectTimeout = 6_000
-                c.readTimeout = 8_000
-                c.doOutput = true
-                c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-                val body = "c=" + URLEncoder.encode(code, "UTF-8") + "&sp_dc=" + URLEncoder.encode(spDc, "UTF-8")
-                c.outputStream.use { it.write(body.toByteArray()) }
-                when (c.responseCode) {
-                    200 -> null
-                    403 -> "That code has expired. Open the login screen on your TV again."
-                    else -> "Your TV refused the login (${c.responseCode})."
+                answer = post(open(), code, spDc)
+                break
+            } catch (e: IOException) {
+                if (i < ways.size - 1) continue
+                answer = if (vpn) {
+                    "Couldn't reach your TV. A VPN is on: allow local network (LAN) access in the VPN app or pause it for a moment, and keep phone and TV on the same Wi-Fi."
+                } else {
+                    "Couldn't reach your TV. Make sure your phone and TV are on the same network."
                 }
-            } finally {
-                c.disconnect()
+            } catch (e: SecurityException) {
+                if (i < ways.size - 1) continue
+                answer = "Couldn't reach your TV."
             }
-        } catch (e: IOException) {
-            "Couldn't reach your TV. Make sure your phone and TV are on the same network."
+        }
+        answer
+    }
+
+    /** Null when the TV took the login, else what to tell the user. */
+    private fun post(c: HttpURLConnection, code: String, spDc: String): String? {
+        try {
+            c.requestMethod = "POST"
+            c.connectTimeout = 6_000
+            c.readTimeout = 8_000
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+            val body = "c=" + URLEncoder.encode(code, "UTF-8") + "&sp_dc=" + URLEncoder.encode(spDc, "UTF-8")
+            c.outputStream.use { it.write(body.toByteArray()) }
+            return when (c.responseCode) {
+                200 -> null
+                403 -> "That code has expired. Open the login screen on your TV again."
+                else -> "Your TV refused the login (${c.responseCode})."
+            }
+        } finally {
+            c.disconnect()
         }
     }
 }

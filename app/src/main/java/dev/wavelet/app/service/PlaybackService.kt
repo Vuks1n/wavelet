@@ -9,7 +9,11 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.os.Build
+import android.net.wifi.WifiManager
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
@@ -67,6 +71,10 @@ class PlaybackService : Service() {
     private var artUrl = ""
     private var lastMetaKey = ""
     private var lastNotifKey = ""
+    private var cpu: PowerManager.WakeLock? = null
+    private var wifi: WifiManager.WifiLock? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val letGo = Runnable { awake(false) }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -97,7 +105,46 @@ class PlaybackService : Service() {
         }
         val type = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0
         ServiceCompat.startForeground(this, NOTIFICATION_ID, build(PlayerEngine.state.value), type)
-        scope.launch { PlayerEngine.state.collect { update(it) } }
+        scope.launch {
+            PlayerEngine.state.collect {
+                update(it)
+                keepAwake(it.playing || it.ad)
+            }
+        }
+    }
+
+    /**
+     * With the screen off the phone may sleep the CPU and Wi-Fi, and the page's timers and the next
+     * song's download stall with them: between two songs nothing else holds them. Held while music
+     * plays and for a minute after it stops, so a pause or the gap between songs doesn't end it.
+     */
+    private fun keepAwake(on: Boolean) {
+        handler.removeCallbacks(letGo)
+        if (on) awake(true) else handler.postDelayed(letGo, 60_000)
+    }
+
+    private fun awake(on: Boolean) {
+        try {
+            if (on) {
+                if (cpu == null) {
+                    cpu = (getSystemService(Context.POWER_SERVICE) as PowerManager)
+                        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "wavelet:playback").apply { setReferenceCounted(false) }
+                }
+                if (wifi == null) {
+                    @Suppress("DEPRECATION")
+                    wifi = (applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager)
+                        ?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "wavelet:playback")?.apply { setReferenceCounted(false) }
+                }
+                // Renewed with every update while playing; the time limit only matters if updates stop.
+                cpu?.acquire(10 * 60_000L)
+                if (wifi?.isHeld == false) wifi?.acquire()
+            } else {
+                if (cpu?.isHeld == true) cpu?.release()
+                if (wifi?.isHeld == true) wifi?.release()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "wake lock", e)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -111,6 +158,8 @@ class PlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(letGo)
+        awake(false)
         scope.cancel()
         session.isActive = false
         session.release()

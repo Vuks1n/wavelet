@@ -1,0 +1,50 @@
+name: Release
+
+# Runs only when started by hand: Actions > Release > Run workflow.
+# Builds the APK and publishes it as a beta (pre-release) with .github/release-notes.md as its text.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag for the release, for example v0.5.0-beta
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Signing key
+        env:
+          KEY: ${{ secrets.DEBUG_KEYSTORE }}
+        run: |
+          # The same debug key as earlier builds, so the APK installs over them.
+          mkdir -p ~/.android
+          if [ -z "$KEY" ]; then echo "The DEBUG_KEYSTORE secret is missing"; exit 1; fi
+          echo "$KEY" | base64 -d > ~/.android/debug.keystore
+          sha256sum ~/.android/debug.keystore
+
+      - name: Build
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          v=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          cp app/build/outputs/apk/debug/app-debug.apk "wavelet-$v-beta.apk"
+          gh release create "$TAG" "wavelet-$v-beta.apk" --target "$GITHUB_SHA" --prerelease \
+            --title "Wavelet $v (beta)" --notes-file .github/release-notes.md

@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -63,8 +64,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.wavelet.app.Session
+import dev.wavelet.app.pair.Lan
 import dev.wavelet.app.pair.PairServer
 import dev.wavelet.app.pair.Qr
+import dev.wavelet.app.web.LoginStage
 import dev.wavelet.app.web.PlayerEngine
 import kotlinx.coroutines.delay
 
@@ -138,15 +141,13 @@ fun PhoneLoginScreen(vm: MainViewModel) {
                 .imePadding()
                 .padding(14.dp)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(38.dp))
-                .background(Color.Black.copy(alpha = 0.35f))
-                .glass(RoundedCornerShape(38.dp), 1.3f)
+                .panel(RoundedCornerShape(32.dp), high = true)
                 .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Logo(56.dp)
             Spacer(Modifier.height(14.dp))
-            Text("Music, minus the clutter", fontSize = 27.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            Text("Music, minus the clutter", fontSize = 27.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp, textAlign = TextAlign.Center)
             Spacer(Modifier.height(8.dp))
             Text(
                 "Log in with your Spotify account. Wavelet plays everything through the official web player, out of sight.",
@@ -170,7 +171,7 @@ fun PhoneLoginScreen(vm: MainViewModel) {
                     singleLine = true,
                     textStyle = TextStyle(color = Color.White, fontSize = 14.sp, fontFamily = FontFamily.Monospace),
                     cursorBrush = SolidColor(c.accent),
-                    modifier = Modifier.fillMaxWidth().glass(RoundedCornerShape(14.dp)).padding(14.dp),
+                    modifier = Modifier.fillMaxWidth().panel(RoundedCornerShape(14.dp)).padding(14.dp),
                     decorationBox = { inner ->
                         Box {
                             if (value.isEmpty()) Text("AQBx7…", color = Faint, fontSize = 14.sp)
@@ -197,10 +198,13 @@ fun PhoneLoginScreen(vm: MainViewModel) {
 fun TvLoginScreen(vm: MainViewModel) {
     var url by remember { mutableStateOf<String?>(null) }
     var code by remember { mutableStateOf("") }
+    var vpn by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current.applicationContext
     DisposableEffect(Unit) {
         val server = PairServer { spDc -> Session.applySpDc(spDc) { vm.showToast("Logged in from your phone", Icons.Rounded.Tv) } }
-        url = server.start()
+        url = server.start(ctx)
         code = server.code
+        vpn = Lan.vpnOn(ctx)
         onDispose { server.stop() }
     }
     val qr = remember(url) { url?.let { Qr.bitmap(it, 600).asImageBitmap() } }
@@ -223,10 +227,15 @@ fun TvLoginScreen(vm: MainViewModel) {
                 Step(3, "Your phone sends its login to this TV")
                 Spacer(Modifier.height(26.dp))
                 Pill("Log in on this TV instead", Icons.Rounded.Lock, Modifier.initialFocus(focus)) { vm.webLogin = true }
+                Spacer(Modifier.height(18.dp))
+                Text(
+                    "Or skip the login: play a song on your phone, open it, and tap Play on TV.",
+                    fontSize = 16.sp, color = Dim,
+                )
             }
             Spacer(Modifier.width(56.dp))
             Column(
-                Modifier.width(380.dp).glass(RoundedCornerShape(36.dp), 1.2f).padding(28.dp),
+                Modifier.width(380.dp).panel(RoundedCornerShape(32.dp), high = true).padding(28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (qr != null) {
@@ -238,6 +247,14 @@ fun TvLoginScreen(vm: MainViewModel) {
                     Text(url.orEmpty(), fontSize = 14.sp, textAlign = TextAlign.Center, fontFamily = FontFamily.Monospace)
                     Spacer(Modifier.height(10.dp))
                     Text("Waiting for your phone…", fontSize = 16.sp, color = Color.White.copy(alpha = 0.8f))
+                    if (vpn) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "A VPN is on. The code uses this TV's home-network address, so the VPN can stay on. " +
+                                "If the phone can't reach the TV, allow local network (LAN) access in the VPN app.",
+                            fontSize = 12.sp, color = Dim, textAlign = TextAlign.Center,
+                        )
+                    }
                 } else {
                     Text("Connect this TV to Wi-Fi or Ethernet to log in with your phone.", fontSize = 18.sp, textAlign = TextAlign.Center)
                 }
@@ -249,7 +266,7 @@ fun TvLoginScreen(vm: MainViewModel) {
 @Composable
 private fun Step(n: Int, text: String) {
     Row(Modifier.padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(34.dp).glass(RoundedCornerShape(50)), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(34.dp).panel(RoundedCornerShape(50)), contentAlignment = Alignment.Center) {
             Text("$n", fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.width(14.dp))
@@ -263,10 +280,12 @@ private fun Step(n: Int, text: String) {
 val LoginBarHeight = 62.dp
 
 /**
- * Everything around Spotify's login page: the bar on top, and what to show while the page is
- * loading or when it failed. The page itself is the app's one WebView ([PlayerEngine]), which
- * Root.kt puts on top of this screen as soon as the page has drawn something.
- * The login is done when Spotify's session cookie (sp_dc) exists; PlayerEngine watches for that.
+ * Everything around Spotify's login page: the bar on top, and what to show while a page is
+ * loading, while the login is being confirmed, or when it failed. The page itself is the app's one
+ * WebView ([PlayerEngine]), which Root.kt puts on top of this screen while a login page with
+ * something on it is there.
+ * The login is done when the web player Spotify sends the page on to says somebody is logged in;
+ * PlayerEngine watches for that ([LoginStage]).
  */
 @Composable
 fun WebLoginScreen(vm: MainViewModel) {
@@ -275,9 +294,11 @@ fun WebLoginScreen(vm: MainViewModel) {
     val c = LocalColors.current
     var slow by remember { mutableStateOf(false) }
     BackHandler { if (PlayerEngine.canGoBack()) PlayerEngine.goBack() else vm.webLogin = false }
-    LaunchedEffect(status.url, status.painted, status.error) {
+    val stage = status.login
+    val failed = stage == LoginStage.FAILED || status.error != null
+    LaunchedEffect(status.url, stage, failed) {
         slow = false
-        if (!status.painted && status.error == null) {
+        if (!failed && stage != LoginStage.SHOWN) {
             delay(20_000)
             slow = true
         }
@@ -312,34 +333,37 @@ fun WebLoginScreen(vm: MainViewModel) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            val error = status.error
-            if (error != null) {
-                Text("The login page didn't load", fontSize = 19.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            if (failed) {
+                Text("Couldn't log in", fontSize = 19.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(8.dp))
-                Text(error, fontSize = 14.sp, color = Dim, textAlign = TextAlign.Center)
+                Text(status.error ?: "Something went wrong.", fontSize = 14.sp, color = Dim, textAlign = TextAlign.Center)
             } else {
                 CircularProgressIndicator(color = c.accent, strokeWidth = 3.dp, modifier = Modifier.size(32.dp))
                 Spacer(Modifier.height(14.dp))
-                Text("Loading Spotify's login page… ${status.progress}%", fontSize = 15.sp, color = Dim, textAlign = TextAlign.Center)
+                Text(
+                    if (stage == LoginStage.CONFIRMING) "Signing you in…" else "Loading Spotify's login page… ${status.progress}%",
+                    fontSize = 15.sp, color = Dim, textAlign = TextAlign.Center,
+                )
             }
-            if (PlayerEngine.webViewTooOld) {
+            PlayerEngine.oldWebViewNote?.let { note ->
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    "Android System WebView on this device is old (version ${PlayerEngine.webViewMajor}). " +
-                        "Spotify's pages may stay blank until you update it in the Play Store.",
+                    "$note Spotify's pages may stay blank.",
                     fontSize = 13.sp, color = Color(0xFFFFC46B), textAlign = TextAlign.Center,
                 )
             }
-            if (error != null || slow) {
+            if (failed || slow) {
                 Spacer(Modifier.height(18.dp))
-                if (error == null) {
+                if (!failed) {
                     Text(
                         "This is taking long. You can try again, or go back and paste an sp_dc cookie instead.",
                         fontSize = 13.sp, color = Dim, textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(14.dp))
                 }
-                Pill("Try again", Icons.Rounded.Refresh, primary = true) { PlayerEngine.openLogin() }
+                // After a failure the next try starts with no cookies and no stored pages: a half-finished
+                // login is what usually keeps Spotify sending the page back.
+                Pill("Try again", Icons.Rounded.Refresh, primary = true) { PlayerEngine.openLogin(clean = failed) }
                 Spacer(Modifier.height(10.dp))
                 Pill("Copy details", null, onClick = copy)
             }

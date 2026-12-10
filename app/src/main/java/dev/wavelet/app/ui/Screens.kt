@@ -29,14 +29,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RemoveModerator
@@ -49,11 +52,13 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -91,8 +96,9 @@ fun HomeScreen(vm: MainViewModel, pad: PaddingValues) {
     val d = LocalDims.current
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad) {
         item {
-            ScreenTitle(s.data?.greeting ?: greeting(null)) {
-                if (!d.tv) GlassButton(Icons.Rounded.Settings, "Settings") { vm.showSettings = true }
+            // A saved Home may say "Good morning" in the evening: Spotify's greeting only once it is fresh.
+            ScreenTitle(s.data?.greeting.takeIf { !s.loading } ?: greeting(null)) {
+                if (!d.tv) RoundButton(Icons.Rounded.Settings, "Settings") { vm.showSettings = true }
             }
         }
         if (d.tv) item { TvHero(vm, now) }
@@ -133,7 +139,7 @@ fun TvHero(vm: MainViewModel, now: NowPlaying) {
                 scaleX = scale
                 scaleY = scale
             },
-            RoundedCornerShape(26.dp),
+            RoundedCornerShape(32.dp),
         )
         Spacer(Modifier.width(32.dp))
         Column(Modifier.weight(1f)) {
@@ -161,7 +167,7 @@ fun TvHero(vm: MainViewModel, now: NowPlaying) {
                 Pill(
                     if (vm.liked) "Liked" else "Like",
                     if (vm.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    tint = if (vm.liked) Pink else Color.White,
+                    tint = if (vm.liked) c.accent else Color.White,
                 ) { vm.toggleLike() }
             }
         }
@@ -201,7 +207,7 @@ fun LibraryScreen(vm: MainViewModel, pad: PaddingValues) {
                 contentPadding = PaddingValues(horizontal = d.pad, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(LibFilter.entries) { f -> GlassChip(f.label, vm.libFilter == f) { vm.libFilter = f } }
+                items(LibFilter.entries) { f -> Chip(f.label, vm.libFilter == f) { vm.libFilter = f } }
             }
         }
         sectionState(s, { vm.loadLibrary() }) { data ->
@@ -291,9 +297,9 @@ fun SearchField(value: String, onChange: (String) -> Unit, onSubmit: () -> Unit)
             onSubmit()
             keyboard?.hide()
         }),
-        modifier = Modifier.padding(horizontal = d.pad, vertical = 8.dp).fillMaxWidth().focusRing(shape, 1.02f).glass(shape),
+        modifier = Modifier.padding(horizontal = d.pad, vertical = 8.dp).fillMaxWidth().focusRing(shape, 1.02f).panel(shape, high = true),
         decorationBox = { inner ->
-            Row(Modifier.height(52.dp).padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.height(54.dp).padding(start = 18.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Search, null, tint = Dim)
                 Spacer(Modifier.width(10.dp))
                 Box(Modifier.weight(1f)) {
@@ -320,7 +326,7 @@ fun HistoryRow(e: HistoryEntry, onClick: () -> Unit, onRemove: () -> Unit) {
         onClick = onClick,
         leading = if (e.item == null) {
             {
-                Box(Modifier.size(d.row).glass(RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(d.row).panel(CircleShape), contentAlignment = Alignment.Center) {
                     Icon(Icons.Rounded.History, null, tint = Dim)
                 }
             }
@@ -347,16 +353,21 @@ fun DetailScreen(vm: MainViewModel, item: Item, pad: PaddingValues) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = pad) {
             item {
                 Row(Modifier.padding(horizontal = d.pad, vertical = 4.dp)) {
-                    GlassButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back") { vm.closeDetail() }
+                    RoundButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back") { vm.closeDetail() }
                 }
             }
             item {
                 Column(Modifier.fillMaxWidth().padding(horizontal = d.pad, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Art(item.image, Modifier.size(if (d.tv) 190.dp else 220.dp), if (item.round) CircleShape else RoundedCornerShape(22.dp))
-                    Spacer(Modifier.height(16.dp))
-                    Text(item.title, fontSize = 26.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(item.subtitle, fontSize = 14.sp, color = Dim, textAlign = TextAlign.Center, maxLines = 1)
-                    Spacer(Modifier.height(16.dp))
+                    val artShape = if (item.round) CircleShape else RoundedCornerShape(28.dp)
+                    Art(item.image, Modifier.size(if (d.tv) 190.dp else 224.dp).shadow(24.dp, artShape), artShape)
+                    Spacer(Modifier.height(18.dp))
+                    Text(
+                        item.title, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp, lineHeight = 30.sp,
+                        textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(item.subtitle, fontSize = 14.sp, color = Dim, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(18.dp))
                     Pill("Play", Icons.Rounded.PlayArrow, Modifier.initialFocus(focus), primary = true) {
                         vm.playContext(item, s.data.orEmpty(), null)
                     }
@@ -393,10 +404,13 @@ fun SettingsScreen(vm: MainViewModel, pad: PaddingValues, onClose: (() -> Unit)?
     val status by PlayerEngine.status.collectAsState()
     val clipboard = LocalClipboardManager.current
     val cookieTail = Session.current()?.takeLast(4).orEmpty()
+    val quality = vm.quality
+    // Ask Spotify's page what quality choices this account has, once the player runs.
+    LaunchedEffect(status.phase) { if (status.phase == Phase.READY && !vm.quality.asked) vm.loadQuality() }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad) {
         item {
             ScreenTitle("Settings") {
-                if (onClose != null) GlassButton(Icons.Rounded.Close, "Close", onClick = onClose)
+                if (onClose != null) RoundButton(Icons.Rounded.Close, "Close", onClick = onClose)
             }
         }
         item {
@@ -407,17 +421,36 @@ fun SettingsScreen(vm: MainViewModel, pad: PaddingValues, onClose: (() -> Unit)?
                     onClick = { vm.setAdblock(!adblock) },
                 ) { Toggle(adblock) }
                 SettingRow(
-                    Color(0xFFFF2D55), Icons.Rounded.Palette, "Dynamic color",
-                    if (dynamic) "Colors follow the album art" else "Off · fixed purple theme",
+                    Color(0xFFFF7AB6), Icons.Rounded.Palette, "Dynamic color",
+                    if (dynamic) "Buttons and glow follow the album art" else "Off · always lime",
                     onClick = { vm.setDynamicColor(!dynamic) },
                 ) { Toggle(dynamic) }
+                SettingRow(
+                    Color(0xFF6BD6E8), Icons.Rounded.HighQuality, "Audio quality",
+                    when {
+                        quality.loading -> "Asking Spotify…"
+                        !quality.asked -> "Available once Spotify's player is running"
+                        quality.options.isEmpty() -> "Spotify offers no choice on this account. Free accounts play at one quality."
+                        else -> quality.label.ifBlank { quality.current } + " · tap to change"
+                    },
+                    onClick = { if (quality.options.isEmpty()) vm.loadQuality() else vm.qualityOpen = !vm.qualityOpen },
+                )
+                if (vm.qualityOpen) {
+                    quality.options.forEach { o ->
+                        val on = o.value == quality.current
+                        SettingRow(
+                            if (on) c.accent else Color.White, Icons.Rounded.GraphicEq, o.label, null,
+                            onClick = { vm.pickQuality(o) },
+                        ) { if (on) Icon(Icons.Rounded.Check, "Selected", tint = c.accent) }
+                    }
+                }
             }
         }
         item {
             // What the hidden Spotify web player is doing: the place to look when nothing plays.
             Group("Player") {
                 SettingRow(
-                    if (status.phase == Phase.FAILED) Color(0xFFFF453A) else Color(0xFF0A84FF),
+                    if (status.phase == Phase.FAILED) Color(0xFFFF7B7B) else Color(0xFF6BA8FF),
                     Icons.Rounded.GraphicEq,
                     when (status.phase) {
                         Phase.READY -> "Spotify's player is running"
@@ -428,13 +461,17 @@ fun SettingsScreen(vm: MainViewModel, pad: PaddingValues, onClose: (() -> Unit)?
                     onClick = { vm.checkPlayer() },
                 )
                 SettingRow(
-                    Color(0xFF8E8E93), Icons.Rounded.Refresh, "Restart the player",
+                    Color(0xFFB4B4BE), Icons.Rounded.Refresh, "Restart the player",
                     "Android System WebView ${PlayerEngine.webViewVersion.ifEmpty { "?" }}" +
-                        if (PlayerEngine.webViewTooOld) " · too old, update it in the Play Store" else "",
+                        when {
+                            !PlayerEngine.webViewTooOld -> ""
+                            PlayerEngine.webViewCanUpdate -> " · old, update it in the Play Store"
+                            else -> " · older than Spotify supports, and the newest this Android can get"
+                        },
                     onClick = { vm.retryPlayer() },
                 )
                 SettingRow(
-                    Color(0xFF8E8E93), Icons.Rounded.ContentCopy, "Copy details",
+                    Color(0xFFB4B4BE), Icons.Rounded.ContentCopy, "Copy details",
                     "What the player did, to send along when something doesn't work. No login data.",
                     onClick = {
                         clipboard.setText(AnnotatedString(PlayerEngine.report()))
@@ -446,7 +483,7 @@ fun SettingsScreen(vm: MainViewModel, pad: PaddingValues, onClose: (() -> Unit)?
         item {
             Group("Search") {
                 SettingRow(
-                    Color(0xFFFF9F0A), Icons.Rounded.History, "Search history",
+                    Color(0xFFFFB86B), Icons.Rounded.History, "Search history",
                     "${history.size} saved · keeps the last 20",
                     onClick = { vm.clearHistory() },
                 ) { Text("Clear", color = c.accent, fontWeight = FontWeight.Medium) }
@@ -456,7 +493,12 @@ fun SettingsScreen(vm: MainViewModel, pad: PaddingValues, onClose: (() -> Unit)?
             item {
                 Group("Devices") {
                     SettingRow(
-                        Color(0xFFAF52DE), Icons.Rounded.QrCodeScanner, "Log in a TV",
+                        Color(0xFF7FD6FF), Icons.Rounded.Cast, "Play on TV",
+                        "Send this phone's sound to a TV with Wavelet open. The TV needs no login",
+                        onClick = { vm.showShare = true },
+                    ) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Faint) }
+                    SettingRow(
+                        Color(0xFFC79BFF), Icons.Rounded.QrCodeScanner, "Log in a TV",
                         "Scan the code on your TV's login screen",
                         onClick = { vm.scanTv(ctx) },
                     ) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Faint) }
@@ -466,10 +508,10 @@ fun SettingsScreen(vm: MainViewModel, pad: PaddingValues, onClose: (() -> Unit)?
         item {
             Group("Account") {
                 SettingRow(
-                    Color(0xFF8E8E93), Icons.Rounded.Cookie, "Session cookie",
+                    Color(0xFFB4B4BE), Icons.Rounded.Cookie, "Session cookie",
                     "sp_dc ••••$cookieTail · stored on this device only", onClick = null,
                 )
-                SettingRow(Color(0xFFFF453A), Icons.AutoMirrored.Rounded.Logout, "Log out", null, onClick = { vm.logout() }, danger = true)
+                SettingRow(Color(0xFFFF7B7B), Icons.AutoMirrored.Rounded.Logout, "Log out", null, onClick = { vm.logout() }, danger = true)
             }
         }
         item {
@@ -486,10 +528,10 @@ private fun Group(label: String, content: @Composable ColumnScope.() -> Unit) {
     val d = LocalDims.current
     Column(Modifier.padding(bottom = 18.dp)) {
         Text(
-            label.uppercase(), Modifier.padding(start = d.pad + 14.dp, bottom = 8.dp, top = 8.dp),
-            color = Faint, fontSize = 12.sp, letterSpacing = 1.sp,
+            label, Modifier.padding(start = d.pad + 4.dp, bottom = 8.dp, top = 8.dp),
+            color = Dim, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
         )
-        Column(Modifier.padding(horizontal = d.pad).fillMaxWidth().glass(RoundedCornerShape(24.dp)), content = content)
+        Column(Modifier.padding(horizontal = d.pad).fillMaxWidth().panel(RoundedCornerShape(28.dp)).padding(vertical = 4.dp), content = content)
     }
 }
 
@@ -503,20 +545,21 @@ private fun SettingRow(
     danger: Boolean = false,
     trailing: @Composable () -> Unit = {},
 ) {
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(24.dp)
     Row(
         Modifier
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.focusRing(shape, 1.01f).clip(shape).clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 16.dp, vertical = 13.dp),
+            .padding(horizontal = 14.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(color), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = Color.White, modifier = Modifier.size(18.dp))
+        // A tinted round badge: the row's color at low strength behind an icon in that color.
+        Box(Modifier.size(38.dp).clip(CircleShape).background(color.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = color, modifier = Modifier.size(20.dp))
         }
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = if (danger) Color(0xFFFF7B7B) else Color.White)
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (danger) Color(0xFFFF7B7B) else Color.White)
             if (sub != null) Text(sub, fontSize = 12.5.sp, color = Color.White.copy(alpha = 0.55f))
         }
         trailing()
