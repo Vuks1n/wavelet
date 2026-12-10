@@ -66,3 +66,8 @@ How to get Spotify's web player to actually play inside an Android WebView was l
 `design/look-0.4/index.html` is the sketch of the current look (black, a lime accent, soft glows,
 frosted cards, floating pill bars). `design/preview/index.html` is the older interactive mockup: the screens
 and flows still match, the look is from before 0.4.0.
+
+## License
+
+[MIT](LICENSE). Spotify is a trademark of Spotify AB; this project is not affiliated with or
+endorsed by Spotify, and you need your own Spotify account to use it.
