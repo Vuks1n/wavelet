@@ -9,17 +9,19 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "dev.wavelet.app"
+        // The beta and download-branch APKs were signed with different temporary keys.
+        // A separate stable package lets both coexist without deleting local account data.
+        applicationId = "dev.wavelet.player"
         minSdk = 23 // Android 6.0
         targetSdk = 35
-        versionCode = 12
+        versionCode = 13
         versionName = "1.0.0"
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Release workflow restores the original signing identity for in-place upgrades.
+            // The workflow signs this output with the persistent stable key.
             signingConfig = signingConfigs.getByName("debug")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

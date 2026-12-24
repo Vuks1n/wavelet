@@ -2,7 +2,7 @@
 
 **[Download Wavelet.apk](https://github.com/Vuks1n/wavelet/releases/download/v1.0.0/Wavelet.apk)** · [Get LARP RPC](https://github.com/Vuks1n/Larpc/releases/latest) · [Setup guide](https://github.com/Vuks1n/wavelet/blob/v1.0.0/README.md#share-on-discord)
 
-Install this stable release over v0.5.0 beta. Keep your existing installation and settings.
+**Moving from 0.5.x** — Install Wavelet.apk and open the new W icon. Sign in once. This stable edition installs alongside the older apps because they used different signing keys. Your beta, settings and local history remain on the device. They do not transfer automatically. Close the older app before using TV features.
 
 ## What changed
 

@@ -37,7 +37,7 @@ jobs:
         run: |
           echo "sdk.dir=$ANDROID_HOME" > local.properties
           ./gradlew assembleRelease --no-daemon --stacktrace
-      - name: Sign and verify upgrade identity
+      - name: Sign and verify the stable Android identity
         env:
           KEY: ${{ secrets.DEBUG_KEYSTORE }}
         run: |
@@ -49,11 +49,15 @@ jobs:
           printf '%s' "$KEY" | base64 -d > "$key"
           unset KEY
           signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          # The original 0.5 signing identity is required for in-place upgrades.
-          "$signer" sign --ks "$key" --ks-pass pass:android --key-pass pass:android \
+          # Always sign with the verified stable key, independent of the build machine.
+          "$signer" sign --ks "$key" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android \
             --out Wavelet.apk app/build/outputs/apk/release/app-release.apk
           "$signer" verify --verbose --print-certs Wavelet.apk > "$RUNNER_TEMP/wavelet-certificate"
-          grep -Fxq 'Signer #1 certificate SHA-256 digest: 9c2b4e3dca9b04dbf85eeeaf6d74aef4e76635c19d246c34e7b817ba1ee1e82e' "$RUNNER_TEMP/wavelet-certificate"
+          grep 'certificate SHA-256 digest' "$RUNNER_TEMP/wavelet-certificate"
+          grep -Fxq 'Signer #1 certificate SHA-256 digest: 7514307a0203ed36aa44c300ea77cd9c1047e9a09347f02378b4b7bd77ff0d1c' "$RUNNER_TEMP/wavelet-certificate"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging Wavelet.apk > "$RUNNER_TEMP/wavelet-package"
+          grep -Fq "package: name='dev.wavelet.player'" "$RUNNER_TEMP/wavelet-package"
+          if grep -q 'application-debuggable' "$RUNNER_TEMP/wavelet-package"; then exit 1; fi
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -p 4 Wavelet.apk
           sha256sum Wavelet.apk > SHA256SUMS.txt
       - name: Stage stable release

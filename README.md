@@ -10,7 +10,7 @@
 
 A native Android player for your Spotify library, with album colors, background playback and a TV interface. Wavelet uses the Spotify web player inside a WebView. A Spotify account and an internet connection are required to listen.
 
-**Wavelet 1.0 is a stable release.** Open the official APK over v0.5.0 beta to update in place. Android 6.0 or later is required. Older TVs and phones can have incompatible WebView versions or lack support for protected playback.
+**Wavelet 1.0 is a stable release.** Install the official APK, open the new W icon and sign in. The older 0.5.0 beta and 0.5.1 download were signed with different temporary keys. The stable edition uses its own package, `dev.wavelet.player`, and the repository’s persistent signing identity. It installs alongside older versions. Local settings and sign-in stay in the old app. Stop the old app before using TV features, since the local TV ports are shared. Android 6.0 or later is required. Older TVs and phones can have incompatible WebView versions or lack support for protected playback.
 
 <p align="center">
   <img src="docs/home.png" width="23%" alt="Wavelet Home with a featured playlist and quick picks">
@@ -37,7 +37,7 @@ Direct sync works with the official [LARP RPC 1.5.0 or later](https://github.com
 
 The Wavelet switch starts off. It lets the verified companion read a current title, artist, timing and public track ID. The apps check each other’s package and signing certificate. No Notification access, audio, account credentials or listening history are needed for direct sync. LARP RPC decides when to send the activity to Discord.
 
-Pauses, ads, stalled playback, sign-out and turning the switch off clear the song on the next read. **Stop sharing** in LARP RPC to stop the session. If the shortcut says **Get LARP RPC** after installation, make sure both apps are the official releases and are installed on the same Android profile. Older LARP RPC builds use a separate Android media permission that the new switch cannot control.
+Pauses, ads, stalled playback, sign-out and turning the switch off clear the song on the next read. **Stop sharing** in LARP RPC to stop the session. If the shortcut says **Get LARP RPC** after installation, make sure both apps are the official releases and are installed on the same Android profile. Older LARP RPC builds do not recognize the stable player. When both players are installed, LARP RPC 1.5 uses only the stable one for song sync.
 
 ## Build and test
 

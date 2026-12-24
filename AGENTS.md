@@ -16,7 +16,7 @@ It is for personal sideloading only. It is not on the Play Store and is not affi
 
 - **1.0.0** is the first stable release. Keep builds off push. The manual Release workflow takes the
   stable tag, builds assembleRelease, restores the existing signing identity only for signing,
-  checks it against the beta certificate and creates a draft. Review the APK and publish as stable.
+  checks the stable certificate and creates a draft. The stable app ID is dev.wavelet.player, so it can coexist with the differently signed dev.wavelet.app beta. Review the APK and publish as stable.
   Keep .github/release-notes.md in sync. Never expose the signing key.
 - The direct Discord switch in Settings starts off. LarpProvider.kt checks Binder UID and the
   signed LARP RPC package, then gives it current metadata only. Never return credentials or audio.
