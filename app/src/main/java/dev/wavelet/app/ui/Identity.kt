@@ -152,14 +152,14 @@ fun DiscordSettings(vm: MainViewModel) {
             Column(Modifier.weight(1f).padding(end = 10.dp)) {
                 Text("Discord via LARP RPC", fontFamily = DisplayFace, fontSize = 19.sp, letterSpacing = (-.5).sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(3.dp))
-                Text(if (supported) "Let LARP RPC read the song, artist, timing and track link on this phone."
+                Text(if (supported) "Share the song, artist, cover art, timing and public track link with LARP RPC."
                     else "LARP RPC requires Android 8 or later.", fontSize = 13.sp, lineHeight = 17.sp, color = Dim)
             }
             if (supported) Toggle(enabled)
         }
         if (supported && enabled) {
             val note = when {
-                !installed -> "Install LARP RPC 1.5 or later to continue."
+                !installed -> "Install LARP RPC 1.6 or later for cover art."
                 now.ad -> "Ads stay private"
                 now.playing && now.hasTrack -> listOf(now.title, now.artist).filter { it.isNotBlank() }.joinToString(" · ")
                 else -> "Waiting for playback"

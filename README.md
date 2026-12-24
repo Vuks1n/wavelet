@@ -10,7 +10,7 @@
 
 A native Android player for your Spotify library, with album colors, background playback and a TV interface. Wavelet uses the Spotify web player inside a WebView. A Spotify account and an internet connection are required to listen.
 
-**Wavelet 1.1.0 is stable.** Install it over the official 1.0.0 APK. Keep the existing app installed to preserve your data. The older 0.5.0 beta and 0.5.1 download were signed with different temporary keys. The stable edition uses its own package, `dev.wavelet.player`, and the repository’s persistent signing identity. It installs alongside older versions. Local settings and sign-in stay in the old app. Stop the old app before using TV features, since the local TV ports are shared. Android 6.0 or later is required. Older TVs and phones can have incompatible WebView versions or lack support for protected playback.
+**Wavelet 1.2.0 is stable.** Install it over an official 1.0 or 1.1 APK. Keep the existing app installed to preserve your data. The older 0.5.0 beta and 0.5.1 download were signed with different temporary keys. The stable edition uses its own package, `dev.wavelet.player`, and the repository’s persistent signing identity. It installs alongside older versions. Local settings and sign-in stay in the old app. Stop the old app before using TV features, since the local TV ports are shared. Android 6.0 or later is required. Older TVs and phones can have incompatible WebView versions or lack support for protected playback.
 
 <p align="center">
   <img src="docs/login.png" width="23%" alt="Wavelet welcome screen with the night skyline, Log in and Sign up">
@@ -33,13 +33,17 @@ Use **Log in** for an existing Spotify account or **Sign up** to create one. Bot
 
 ## Share on Discord
 
-Direct sync works with the official [LARP RPC 1.5.0 or later](https://github.com/Vuks1n/Larpc/releases/latest) on the same Android 8+ phone. Update both apps before starting.
+For album covers, use the official [LARP RPC 1.6.0 or later](https://github.com/Vuks1n/Larpc/releases/latest) on the same Android 8+ phone. Update both apps before starting.
 
 1. In Wavelet, open **Settings** and enable **Discord via LARP RPC**. Tap **Open LARP RPC**.
 2. Finish Discord setup in LARP RPC if needed. Choose **Connect Wavelet**. Play a song in Wavelet, then use **Check playback** in LARP RPC to confirm the title privately.
 3. Tap **Start Wavelet sharing**, or use automatic sharing on LARP RPC’s Home tab. Discord must be signed in and able to run in the background. **Keep sharing while locked** is a separate choice in LARP RPC.
 
-The Wavelet switch starts off. It lets the verified companion read a current title, artist, timing and public track ID. The apps check each other’s package and signing certificate. No Notification access, audio, account credentials or listening history are needed for direct sync. LARP RPC decides when to send the activity to Discord.
+With **App artwork** on in LARP RPC, Discord can show the album cover and a small Wavelet badge. In **Settings → Wavelet → Check playback**, look for **Album cover available**. If the track has no supported public artwork, Discord gets the Wavelet icon. LARP RPC 1.5 still supports song details without covers.
+
+While Wavelet plays a song, friends can use **Get Wavelet** to open the latest stable release or **Get LARP RPC** to find the companion. Discord normally hides these buttons from you on your own profile.
+
+The Wavelet switch starts off. It lets the verified companion read the current title, artist, timing and public Spotify track and cover IDs. LARP RPC builds the image URL from the ID. Private image locations and query parameters stay on the phone. The apps check each other’s package and signing certificate. No Notification access, audio, account credentials or listening history are needed for direct sync. LARP RPC decides when to send the activity to Discord.
 
 Pauses, ads, stalled playback, sign-out and turning the switch off clear the song on the next read. **Stop sharing** in LARP RPC to stop the session. If the shortcut says **Get LARP RPC** after installation, make sure both apps are the official releases and are installed on the same Android profile. Older LARP RPC builds do not recognize the stable player. When both players are installed, LARP RPC 1.5 uses only the stable one for song sync.
 

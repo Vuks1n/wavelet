@@ -20,6 +20,10 @@ object LarpLink {
     private const val CERT = "fb8720ec226f53c5fb900de16cf0b74cfa4339fcab21e50c8c56f7b601eded3b"
     private const val DOWNLOAD = "https://github.com/Vuks1n/Larpc/releases/latest"
     private val trackId = Regex("[A-Za-z0-9]{22}")
+    // Send only the public Spotify image identifier. Never forward a URL, query or local URI.
+    private val cover = Regex(
+        """(?:https://(?:i\.scdn\.co|image-cdn-(?:ak|fa)\.spotifycdn\.com)/image/|spotify:image:)([a-fA-F0-9]{40})"""
+    )
 
     @Suppress("DEPRECATION")
     fun trusted(context: Context, uid: Int? = null): Boolean = try {
@@ -55,6 +59,8 @@ object LarpLink {
         putString("title", track.title.trim().take(160))
         putString("artist", track.artist.trim().take(160))
         if (trackId.matches(track.trackId)) putString("track", track.trackId)
+        val art = track.art.substringBefore('?').substringBefore('#')
+        cover.matchEntire(art)?.let { putString("coverId", it.groupValues[1].lowercase()) }
         if (track.pos in 0..86399 && track.dur in 1..86400) {
             putLong("position", track.pos * 1000L)
             putLong("duration", track.dur * 1000L)

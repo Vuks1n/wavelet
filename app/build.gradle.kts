@@ -14,8 +14,8 @@ android {
         applicationId = "dev.wavelet.player"
         minSdk = 23 // Android 6.0
         targetSdk = 35
-        versionCode = 14
-        versionName = "1.1.0"
+        versionCode = 15
+        versionName = "1.2.0"
     }
 
     buildTypes {
