@@ -1,7 +1,10 @@
 package dev.wavelet.app.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,16 +32,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.automirrored.rounded.ViewList
+import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.MotionPhotosOff
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RemoveModerator
@@ -46,25 +55,22 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.automirrored.rounded.ViewList
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -74,9 +80,9 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.wavelet.app.BuildConfig
@@ -110,11 +116,12 @@ fun HomeScreen(vm: MainViewModel, pad: PaddingValues) {
         if (d.tv) item { TvHero(vm, now) }
         sectionState(s, { vm.loadHome() }) { data ->
             val quick = data.quick.ifEmpty { lib.data?.playlists.orEmpty() }
-            val pick = if (d.tv) null else quick.firstOrNull() ?: data.shelves.firstNotNullOfOrNull { it.items.firstOrNull() }
-            if (pick != null) item {
-                Feature(pick, data.greeting?.takeIf { !s.loading && it.isNotBlank() } ?: greeting(null)) { vm.open(pick) }
+            val featured = if (d.tv) emptyList() else quick.ifEmpty { data.shelves.firstOrNull()?.items.orEmpty() }
+                .distinctBy { it.uri }.take(5)
+            if (featured.isNotEmpty()) item {
+                Spotlight(featured, data.greeting?.takeIf { !s.loading && it.isNotBlank() } ?: greeting(null), vm::open)
             }
-            val tiles = (listOf(MainViewModel.LIKED) + quick).distinctBy { it.uri }.filterNot { it.uri == pick?.uri }
+            val tiles = (listOf(MainViewModel.LIKED) + quick).distinctBy { it.uri }.filterNot { it.uri == featured.firstOrNull()?.uri }
             item { SectionTitle("Quick picks", if (d.tv) null else "Library") { vm.selectTab(Tab.LIBRARY) } }
             item { QuickGrid(tiles.take(if (d.tv) 8 else 4), if (d.tv) 4 else 2) { vm.open(it) } }
             shelves(vm, data.shelves)
@@ -158,7 +165,13 @@ fun TvHero(vm: MainViewModel, now: NowPlaying) {
                 now.hasTrack -> "PAUSED"
                 else -> "READY WHEN YOU ARE"
             }
-            Text(label, color = if (now.ad) Amber else c.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (now.playing) {
+                    Meter(Modifier.size(20.dp), c.accent)
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(label, color = if (now.ad) Amber else c.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+            }
             Text(
                 if (now.hasTrack) (if (now.ad) "Advertisement" else now.title) else "Pick something to play",
                 fontSize = 40.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 44.sp,
@@ -312,6 +325,8 @@ fun SearchField(value: String, onChange: (String) -> Unit, onSubmit: () -> Unit)
     val c = LocalColors.current
     val shape = RoundedCornerShape(17.dp)
     val keyboard = LocalSoftwareKeyboardController.current
+    var focused by remember { mutableStateOf(false) }
+    val stroke by animateColorAsState(if (focused) c.accent else Color.Transparent, label = "search")
     BasicTextField(
         value = value,
         onValueChange = onChange,
@@ -323,7 +338,7 @@ fun SearchField(value: String, onChange: (String) -> Unit, onSubmit: () -> Unit)
             onSubmit()
             keyboard?.hide()
         }),
-        modifier = Modifier.padding(horizontal = d.pad, vertical = 8.dp).fillMaxWidth().focusRing(shape, 1.02f).panel(shape, high = true),
+        modifier = Modifier.padding(horizontal = d.pad, vertical = 8.dp).fillMaxWidth().onFocusChanged { focused = it.isFocused }.border(1.5.dp, stroke, shape).panel(shape, high = true),
         decorationBox = { inner ->
             Row(Modifier.height(54.dp).padding(start = 18.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Search, null, tint = c.accent)
@@ -374,9 +389,11 @@ fun DetailScreen(vm: MainViewModel, item: Item, pad: PaddingValues) {
     val now by PlayerEngine.state.collectAsState()
     val d = LocalDims.current
     val focus = rememberInitialFocus(d.tv)
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val motion = LocalMotion.current
     Box(Modifier.fillMaxSize()) {
         AppBackground()
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = pad) {
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = pad) {
             item {
                 Row(Modifier.padding(horizontal = d.pad, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     RoundButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back") { vm.closeDetail() }
@@ -388,8 +405,16 @@ fun DetailScreen(vm: MainViewModel, item: Item, pad: PaddingValues) {
             item {
                 Column(Modifier.fillMaxWidth().padding(horizontal = d.pad, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     val artShape = if (item.round) CircleShape else RoundedCornerShape(18.dp)
-                    Box(Modifier.fillMaxWidth().waves(LocalColors.current.accent, .18f), contentAlignment = Alignment.Center) {
-                        Art(item.image, Modifier.size(if (d.tv) 190.dp else 202.dp).shadow(20.dp, artShape), artShape, item.title)
+                    Box(Modifier.fillMaxWidth().waves(LocalColors.current.accent, .18f).graphicsLayer {
+                        if (motion && !d.tv) {
+                            val shift = if (list.firstVisibleItemIndex > 0) 1f else
+                                (list.firstVisibleItemScrollOffset / 72.dp.toPx()).coerceIn(0f,1f)
+                            scaleX = 1 - shift * .11f
+                            scaleY = scaleX
+                            translationY = shift * 12.dp.toPx()
+                        }
+                    }, contentAlignment = Alignment.Center) {
+                        Art(item.image, Modifier.size(if (d.tv) 190.dp else 212.dp).shadow(20.dp, artShape), artShape, item.title)
                     }
                     Spacer(Modifier.height(18.dp))
                     Text(
@@ -427,6 +452,7 @@ fun DetailScreen(vm: MainViewModel, item: Item, pad: PaddingValues) {
 fun SettingsScreen(vm: MainViewModel, pad: PaddingValues, onClose: (() -> Unit)?) {
     val adblock by Prefs.adblock.collectAsState()
     val dynamic by Prefs.dynamicColor.collectAsState()
+    val reduce by Prefs.reduceMotion.collectAsState()
     val blocked by Prefs.blocked.collectAsState()
     val history by Prefs.history.collectAsState()
     val c = LocalColors.current
@@ -445,17 +471,26 @@ fun SettingsScreen(vm: MainViewModel, pad: PaddingValues, onClose: (() -> Unit)?
         }
         if (!d.tv) item { DiscordSettings(vm) }
         item {
+            Group("Appearance") {
+                SettingRow(
+                    Color(0xFFFF7AB6), Icons.Rounded.Palette, "Dynamic color",
+                    if (dynamic) "Buttons and glow follow the album art" else "Off · always lime",
+                    onClick = { vm.setDynamicColor(!dynamic) },
+                ) { Toggle(dynamic) }
+                SettingRow(
+                    Color(0xFFC1A6FF), Icons.Rounded.MotionPhotosOff, "Reduce motion",
+                    "Pause scenery and simplify transitions",
+                    onClick = { Prefs.setReduceMotion(!reduce) },
+                ) { Toggle(reduce) }
+            }
+        }
+        item {
             Group("Playback") {
                 SettingRow(
                     Green, if (adblock) Icons.Rounded.Shield else Icons.Rounded.RemoveModerator, "Ad blocker",
                     if (adblock) "$blocked audio ads skipped so far" else "Off · audio and banner ads will play",
                     onClick = { vm.setAdblock(!adblock) },
                 ) { Toggle(adblock) }
-                SettingRow(
-                    Color(0xFFFF7AB6), Icons.Rounded.Palette, "Dynamic color",
-                    if (dynamic) "Buttons and glow follow the album art" else "Off · always lime",
-                    onClick = { vm.setDynamicColor(!dynamic) },
-                ) { Toggle(dynamic) }
                 SettingRow(
                     Color(0xFF6BD6E8), Icons.Rounded.HighQuality, "Audio quality",
                     when {
@@ -562,7 +597,7 @@ private fun Group(label: String, content: @Composable ColumnScope.() -> Unit) {
             label, Modifier.padding(start = d.pad + 2.dp, bottom = 9.dp, top = 4.dp),
             color = Color.White, fontFamily = DisplayFace, fontSize = 19.sp, letterSpacing = (-.4).sp, fontWeight = FontWeight.Bold,
         )
-        Column(Modifier.padding(horizontal = d.pad).fillMaxWidth().panel(RoundedCornerShape(20.dp)).padding(vertical = 4.dp), content = content)
+        Column(Modifier.padding(horizontal = d.pad).fillMaxWidth().panel(RoundedCornerShape(21.dp)).animateContentSize().padding(vertical = 4.dp), content = content)
     }
 }
 
@@ -580,8 +615,8 @@ private fun SettingRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.focusRing(shape, 1.01f).clip(shape).clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 14.dp, vertical = 13.dp),
+            .then(if (onClick != null) Modifier.focusRing(shape, 1.01f).clip(shape).pressable(onClick = onClick) else Modifier)
+            .padding(horizontal = 14.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // A tinted round badge: the row's color at low strength behind an icon in that color.

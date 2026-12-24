@@ -1,10 +1,12 @@
 package dev.wavelet.app.ui
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -17,13 +19,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.semantics.Role
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -97,14 +98,15 @@ fun Feature(item: Item, eyebrow: String, onOpen: () -> Unit) {
     val c = LocalColors.current
     val d = LocalDims.current
     val shape = RoundedCornerShape(24.dp)
+    val spin by phase(13f)
     BoxWithConstraints(
         Modifier.padding(horizontal = d.pad, vertical = 6.dp).fillMaxWidth()
             .focusRing(shape, 1.015f).clip(shape).background(Brush.linearGradient(
                 listOf(lerp(Surface, c.b1, .30f), lerp(Surface, c.b3, .15f)),
-            )).waves(c.accent, .11f).clickable(onClick = onOpen),
+            )).waves(c.accent, .11f).pressable(onClick = onOpen),
     ) {
         val cover = (maxWidth * .355f).coerceIn(90.dp, if (d.tv) 192.dp else 156.dp)
-        Record(Modifier.align(Alignment.CenterEnd).offset(x = cover * .23f).size(cover))
+        Record(Modifier.align(Alignment.CenterEnd).offset(x = cover * .23f).size(cover).graphicsLayer { rotationZ = 360f * spin })
         Art(item.image, Modifier.align(Alignment.CenterEnd).padding(end = cover * .24f)
             .size(cover).graphicsLayer { rotationZ = 7f }, if (item.round) CircleShape else RoundedCornerShape(14.dp), item.title)
         Column(Modifier.align(Alignment.CenterStart).padding(start = 18.dp, end = cover * 1.25f + 12.dp)
@@ -144,7 +146,7 @@ fun DiscordSettings(vm: MainViewModel) {
         onPauseOrDispose { }
     }
     Column(Modifier.padding(horizontal = d.pad, vertical = 6.dp).fillMaxWidth()
-        .clip(shape).background(Brush.linearGradient(listOf(lerp(Surface,c.b1,.14f),SurfaceHigh)))) {
+        .clip(shape).background(Brush.linearGradient(listOf(lerp(Surface,c.b1,.24f),SurfaceHigh))).animateContentSize()) {
         Row(Modifier.fillMaxWidth().focusRing(shape,1f).clip(shape).toggleable(value = enabled, enabled = supported, role = Role.Switch, onValueChange = Prefs::setLarp)
             .padding(start = 16.dp, end = 14.dp, top = 14.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end = 10.dp)) {
@@ -164,7 +166,7 @@ fun DiscordSettings(vm: MainViewModel) {
             }
             Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
                 .background(Bg.copy(alpha = .45f)).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.GraphicEq, null, Modifier.size(21.dp), tint = c.accent)
+                Meter(Modifier.size(21.dp), c.accent, installed && now.playing && !now.ad)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(note, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -186,7 +188,7 @@ fun DiscordSettings(vm: MainViewModel) {
 /** Ink sleeves for tracks with no art. Theme and seed stay stable across list reordering. */
 @Composable
 fun Sleeve(label: String, liked: Boolean, modifier: Modifier) {
-    val h = label.hashCode().mod(360).toFloat()
+    val h = (label.hashCode() xor (label.hashCode() ushr 11)).mod(360).toFloat()
     val light = if (liked) Color(0xffe6ffbd) else Color.hsl(h, .82f, .72f)
     val dark = if (liked) Color(0xff157656) else Color.hsl((h + 64) % 360, .7f, .3f)
     Box(modifier.background(Brush.linearGradient(listOf(dark, light))), contentAlignment = Alignment.Center) {
@@ -233,5 +235,81 @@ fun Sleeve(label: String, liked: Boolean, modifier: Modifier) {
             }
         }
         if (liked) Icon(Icons.Rounded.Favorite, null, Modifier.fillMaxSize(.54f), Color.White)
+    }
+}
+
+/** Browse actual recommendations without a timer moving the target out from under a finger. */
+@Composable
+fun Spotlight(items: List<Item>, greeting: String, onOpen: (Item) -> Unit) {
+    if (items.isEmpty()) return
+    val pager = androidx.compose.foundation.pager.rememberPagerState { items.size }
+    val shape = RoundedCornerShape(26.dp)
+    val d = LocalDims.current
+    val motion = LocalMotion.current
+    val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 520
+    Box(Modifier.padding(horizontal = d.pad, vertical = 6.dp)
+        .fillMaxWidth().clip(shape).background(Surface)) {
+        if (wide) {
+            Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
+                Box(Modifier.width(330.dp).fillMaxHeight()) {
+                    Skyline(Modifier.matchParentSize())
+                    Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
+                        0f to Surface, .42f to Color.Transparent)))
+                }
+            }
+        } else Skyline(Modifier.matchParentSize())
+        Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
+            0f to Bg.copy(.92f), .37f to Bg.copy(.8f), .72f to Bg.copy(.18f), 1f to Bg.copy(.02f))))
+        androidx.compose.foundation.pager.HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth()) { page ->
+            val item = items[page]
+            Column(Modifier.fillMaxWidth().pressable { onOpen(item) }
+                .graphicsLayer {
+                    if (motion) {
+                        val p = (pager.currentPage - page) + pager.currentPageOffsetFraction
+                        alpha = (1 - kotlin.math.abs(p) * 1.65f).coerceIn(0f,1f)
+                        translationX = p * size.width * .32f
+                    }
+                }
+                .heightIn(min = if (wide) 174.dp else 203.dp).padding(start = 19.dp, top = 16.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.Center) {
+                Row(Modifier.fillMaxWidth(.65f), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.NightsStay, null, Modifier.size(16.dp), LocalColors.current.accent)
+                    Spacer(Modifier.width(6.dp))
+                    Text(greeting, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        color = LocalColors.current.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(item.title, Modifier.fillMaxWidth(.565f), fontFamily = DisplayFace, fontWeight = FontWeight.Bold,
+                    fontSize = 29.sp, lineHeight = 29.sp, letterSpacing = (-1.05).sp, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis)
+                if (item.subtitle.isNotBlank()) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(item.subtitle, Modifier.fillMaxWidth(.54f), fontSize = 13.sp, color = Dim, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(Modifier.clip(CircleShape).background(Color.White).padding(vertical = 5.dp, horizontal = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Art(item.image, Modifier.size(28.dp), CircleShape, item.title)
+                    val track = item.kind == Kind.TRACK
+                    Text(if (track) "Play" else "Open", Modifier.padding(horizontal = 8.dp), color = Bg,
+                        fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Icon(if (track) Icons.Rounded.PlayArrow else Icons.Rounded.ArrowOutward,
+                        null, Modifier.size(16.dp), tint = Bg)
+                    Spacer(Modifier.width(7.dp))
+                }
+            }
+        }
+        if (items.size > 1) {
+            Row(Modifier.align(Alignment.BottomEnd).padding(14.dp).clip(CircleShape)
+                .background(Bg.copy(.72f)).padding(horizontal = 9.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                repeat(items.size) { i ->
+                    val active = pager.currentPage == i
+                    val width by androidx.compose.animation.core.animateDpAsState(if (active) 16.dp else 5.dp, label = "page")
+                    Box(Modifier.size(width, 5.dp).clip(CircleShape).background(if (active) Lime else Dim.copy(.58f)))
+                }
+            }
+        }
     }
 }

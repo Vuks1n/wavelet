@@ -1,6 +1,9 @@
 package dev.wavelet.app.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -15,7 +18,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,14 +32,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowOutward
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,12 +52,13 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.material.icons.rounded.ArrowOutward
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import dev.wavelet.app.api.Category
 import dev.wavelet.app.api.Item
+import dev.wavelet.app.web.PlayerEngine
 import java.util.Calendar
 
 fun fmt(sec: Int): String {
@@ -140,7 +145,7 @@ fun RoundButton(
     Box(
         modifier.size(size).focusRing(CircleShape, 1.12f)
             .then(if (strong) Modifier.clip(CircleShape).background(LocalColors.current.accent) else Modifier.panel(CircleShape, high = true))
-            .clickable(onClick = onClick),
+            .pressable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, desc, tint = if (strong) OnAccent else tint, modifier = Modifier.size(size * 0.5f))
@@ -157,7 +162,7 @@ fun Pill(text: String, icon: ImageVector?, modifier: Modifier = Modifier, primar
         modifier
             .focusRing(shape)
             .then(if (primary) Modifier.clip(shape).background(c.accent) else Modifier.panel(shape, high = true))
-            .clickable(onClick = onClick)
+            .pressable(onClick = onClick)
             .padding(horizontal = if (d.tv) 26.dp else if (primary) 22.dp else 16.dp, vertical = if (d.tv) 14.dp else if (primary) 12.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -173,15 +178,17 @@ fun Pill(text: String, icon: ImageVector?, modifier: Modifier = Modifier, primar
 @Composable
 fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
     val c = LocalColors.current
-    val shape = RoundedCornerShape(13.dp)
+    val shape = RoundedCornerShape(50)
+    val color by animateColorAsState(if (selected) c.accent else SurfaceHigh, tween(220), label = "filter")
+    val ink by animateColorAsState(if (selected) OnAccent else Color.White, tween(220), label = "filter text")
     Text(
         text,
         Modifier
             .focusRing(shape)
-            .then(if (selected) Modifier.clip(shape).background(c.accent) else Modifier.panel(shape, high = true))
-            .clickable(onClick = onClick)
+            .clip(shape).background(color)
+            .pressable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 11.dp),
-        color = if (selected) OnAccent else Color.White,
+        color = ink,
         fontSize = 13.sp,
         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
     )
@@ -191,7 +198,7 @@ fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
 fun CoverCard(item: Item, modifier: Modifier = Modifier.width(LocalDims.current.card), onClick: () -> Unit) {
     val d = LocalDims.current
     val shape = RoundedCornerShape(d.radius)
-    Column(modifier.focusRing(shape).clip(shape).clickable(onClick = onClick).padding(4.dp)) {
+    Column(modifier.focusRing(shape).clip(shape).pressable(onClick = onClick).padding(4.dp)) {
         Art(item.image, Modifier.fillMaxWidth().aspectRatio(1f), if (item.round) CircleShape else RoundedCornerShape(d.radius - 2.dp), item.title)
         Spacer(Modifier.height(9.dp))
         Text(item.title, fontSize = d.body, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -224,7 +231,7 @@ fun ItemRow(
             .padding(horizontal = d.pad - 8.dp)
             .focusRing(shape, 1.02f)
             .clip(shape)
-            .clickable(onClick = onClick)
+            .pressable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -237,7 +244,10 @@ fun ItemRow(
             )
             Text(item.subtitle, color = Dim, fontSize = d.small * 1.04f, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (active) Icon(Icons.Rounded.GraphicEq, "Current song", tint = c.accent)
+        if (active) {
+            val current by PlayerEngine.state.collectAsState()
+            Meter(Modifier.size(21.dp).semantics { contentDescription = "Current song" }, c.accent, current.playing)
+        }
         trailing?.invoke()
     }
 }
@@ -259,7 +269,7 @@ fun QuickGrid(list: List<Item>, columns: Int, onClick: (Item) -> Unit) {
 fun QuickTile(item: Item, modifier: Modifier, onClick: () -> Unit) {
     val shape = RoundedCornerShape(15.dp)
     Row(
-        modifier.height(62.dp).focusRing(shape, 1.04f).panel(shape).clickable(onClick = onClick).padding(6.dp),
+        modifier.height(62.dp).focusRing(shape, 1.04f).panel(shape).pressable(onClick = onClick).padding(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Art(item.image, Modifier.size(48.dp), if (item.round) CircleShape else RoundedCornerShape(10.dp), item.title)
@@ -286,13 +296,15 @@ fun MoodGrid(list: List<Category>, columns: Int, onClick: (Category) -> Unit) {
 @Composable
 fun MoodTile(cat: Category, modifier: Modifier, onClick: () -> Unit) {
     val shape = RoundedCornerShape(18.dp)
-    val hue = cat.name.hashCode().mod(360).toFloat()
-    val fill = Brush.linearGradient(listOf(Color.hsl(hue, .45f, .27f), Color.hsl((hue + 36f) % 360f, .6f, .48f)))
+    val hue = (cat.id.hashCode() * 137 + cat.name.hashCode().shr(4)).mod(360).toFloat()
+    val light = Color.hsl(hue, .66f, .57f)
+    val fill = Brush.linearGradient(listOf(lerp(Bg, light, .5f), Color.hsl((hue + 30f) % 360f, .55f, .36f)))
     Box(modifier.height(103.dp).focusRing(shape, 1.04f).clip(shape).background(fill)
-        .waves(Color.White, .12f).clickable(onClick = onClick)) {
-        Art(cat.image, Modifier.align(Alignment.BottomEnd).offset(x = 10.dp, y = 16.dp).size(66.dp)
-            .graphicsLayer { rotationZ = -16f }, RoundedCornerShape(11.dp), cat.name)
-        Text(cat.name, Modifier.padding(14.dp).fillMaxWidth(.77f), fontFamily = DisplayFace, lineHeight = 19.sp,
+        .pressable(onClick = onClick)) {
+        Record(Modifier.align(Alignment.BottomEnd).offset(x = 10.dp, y = 10.dp).size(73.dp))
+        Art(cat.image, Modifier.align(Alignment.BottomEnd).offset(x = (-9).dp, y = 23.dp).size(66.dp)
+            .graphicsLayer { rotationZ = -13f }, RoundedCornerShape(11.dp), cat.name)
+        Text(cat.name, Modifier.padding(start = 13.dp, top = 12.dp).fillMaxWidth(.9f), fontFamily = DisplayFace, lineHeight = 19.sp,
             fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Icon(Icons.Rounded.ArrowOutward, null, Modifier.align(Alignment.BottomStart).padding(13.dp).size(17.dp), tint = Dim)
     }
@@ -319,7 +331,7 @@ fun Toggle(on: Boolean) {
 fun LoadingBox() {
     val c = LocalColors.current
     Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator(color = c.accent, strokeWidth = 3.dp, modifier = Modifier.size(32.dp))
+        Meter(Modifier.size(40.dp).semantics { contentDescription = "Loading" }, c.accent)
     }
 }
 
@@ -379,8 +391,13 @@ fun BoxScope.ToastHost(msg: ToastMsg?) {
 
 @Composable
 fun ProgressLine(fraction: Float, color: Color, modifier: Modifier) {
+    val progress by animateFloatAsState(fraction.coerceIn(0f,1f),
+        tween(if (LocalMotion.current) 360 else 0), label = "progress")
     Box(modifier.height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.15f))) {
-        Box(Modifier.fillMaxHeight().fillMaxWidth(fraction.coerceIn(0f, 1f)).background(color))
+        Box(Modifier.fillMaxSize().graphicsLayer {
+            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f,.5f)
+            scaleX = progress
+        }.background(color))
     }
 }
 

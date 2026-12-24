@@ -41,19 +41,20 @@ import androidx.webkit.WebViewFeature
 import dev.wavelet.app.BuildConfig
 import dev.wavelet.app.Prefs
 import dev.wavelet.app.Session
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.withTimeoutOrNull
-import org.json.JSONObject
 import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** What the hidden web player is doing right now. Times are in seconds. */
 data class NowPlaying(
@@ -97,6 +98,11 @@ enum class Phase {
     READY,
     /** The page didn't load or the player never appeared. [EngineStatus.error] says why. */
     FAILED,
+}
+
+enum class AccountPage(val url: String) {
+    LOGIN("https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F"),
+    SIGN_UP("https://accounts.spotify.com/login/signup?continue=https%3A%2F%2Fopen.spotify.com%2F"),
 }
 
 /** Where a login with Spotify's web page is at. */
@@ -238,7 +244,6 @@ object PlayerEngine {
     private const val TAG = "PlayerEngine"
     const val PLAYER_HOST = "open.spotify.com"
     const val HOME = "https://open.spotify.com/"
-    const val LOGIN_URL = "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F"
 
     /**
      * Spotify builds its web player for browsers of the last 30 months. A WebView older than this
@@ -272,14 +277,14 @@ object PlayerEngine {
     private const val REBUILD_WINDOW_MS = 600_000L
     private const val REBUILDS_MAX = 2
 
-    /**
-     * Counts what the user could see or use on a page: letters, plus fields, buttons and links.
-     * 0 means the page is blank, -1 that it couldn't be looked at.
-     */
-    private const val CONTENT_PROBE =
-        "(function(){try{var b=document.body;if(!b)return 0;" +
-            "return (b.innerText||'').replace(/\\s+/g,'').length+b.querySelectorAll('input,button,a,select,iframe').length}" +
-            "catch(e){return -1}})()"
+    private val SIGNUP_PATH = Regex("/(?:[a-z]{2,3}(?:-[a-z]{2,4})?/)?signup/?", RegexOption.IGNORE_CASE)
+
+    /** Read the account page's visible content and Spotify's regional sign-up link. */
+    private const val ACCOUNT_PAGE_PROBE =
+        "(function(){var b=document.body;" +
+            "var link=document.querySelector('#market-mismatch-dialog a[href]');" +
+            "return [!!(b&&((b.innerText||'').trim()||b.querySelector('input,button,a,select,iframe')))," +
+            "link?link.href:'']})()"
 
     private lateinit var app: Application
     private lateinit var script: String
@@ -289,6 +294,8 @@ object PlayerEngine {
     private var web: WebView? = null
     private var docStart = false
     private var listener = false
+    private var defaultUserAgentMetadata: UserAgentMetadata? = null
+    private var playerBrowser = false
 
     /** Counts page starts. A timer that remembers the number it was set at knows if its page is still there. */
     private var loadSeq = 0
@@ -300,9 +307,11 @@ object PlayerEngine {
 
     /** The WebView is being used to log in with Spotify's page. */
     private var loginMode = false
+    private var accountPage = AccountPage.LOGIN
     private var loginBounces = 0
-    private var loginReloaded = false
-    private var commitVisible = false
+    private var initialLoginCookie: String? = null
+    private var followedSignupMarket = false
+    private var accountDocumentReady = false
     private var probing = -1
     /** Times in a row the page said "nobody is logged in" although the app is. */
     private var sessionDoubts = 0
@@ -382,7 +391,7 @@ object PlayerEngine {
             appendLine("WebView $webViewVersion, script at document start: $docStart, message channel: ${if (listener) "listener" else "interface"}")
             appendLine(Widevine.summary())
             appendLine("Player: ${s.phase}${s.error?.let { " ($it)" } ?: ""}")
-            appendLine("Page: ${s.url.substringBefore('?')} ${s.progress}%" + if (s.login != LoginStage.NONE) ", login ${s.login}" else "")
+            appendLine("Page: ${hostOf(s.url)} ${s.progress}%" + if (s.login != LoginStage.NONE) ", login ${s.login}" else "")
             appendLine("Spotify web player: ${s.spotify.ifEmpty { "?" }}, logged in there: ${s.anonymous?.let { !it } ?: "?"}")
             appendLine("Now: ${if (n.hasTrack) "a track" else "nothing"}, playing ${n.playing}, ad ${n.ad}")
             appendLine("Protected audio permission asked: $drmAsked")
@@ -419,6 +428,7 @@ object PlayerEngine {
         main.post {
             val w = web ?: return@post
             loginMode = false
+            initialLoginCookie = null
             if (status.value.login != LoginStage.NONE) status.update { it.copy(login = LoginStage.NONE) }
             val phase = status.value.phase
             val there = hostOf(w.url) == PLAYER_HOST && phase != Phase.IDLE && phase != Phase.FAILED
@@ -439,40 +449,67 @@ object PlayerEngine {
         }
     }
 
+    /** Keep the current account page if the activity is recreated during sign-in. */
+    fun showAccount(page: AccountPage) {
+        if (!loginMode || accountPage != page) openLogin(page)
+    }
+
     /**
-     * Shows Spotify's login page. After a login Spotify sends the page on to the web player, and
-     * the player's own token says if somebody is logged in (see [onBoot]).
+     * Opens Spotify's account page and remembers the current session before navigating.
      * [clean]: forget every cookie and stored page first, for a new try after one that failed.
      */
-    fun openLogin(clean: Boolean = false) {
+    fun openLogin(page: AccountPage, clean: Boolean = false) {
+        // A close or a second choice may arrive before the first navigation reaches the UI queue.
+        val request = ++loadAsk
         main.post {
+            if (request != loadAsk) return@post
             loginMode = true
+            accountPage = page
             loginBounces = 0
-            loginReloaded = false
+            followedSignupMarket = false
+            initialLoginCookie = Session.cookieSpDc()
             if (clean) {
                 log("login: starting over with a clean page")
-                loadAsk++
+                val ask = ++loadAsk
+                loadSeq++
+                web?.stopLoading()
                 status.update { it.copy(phase = Phase.LOADING, error = null, painted = false, progress = 0, login = LoginStage.LOADING) }
                 try { web?.clearCache(true) } catch (e: Exception) { }
-                Session.wipeWeb { load(LOGIN_URL) }
+                Session.wipeWeb {
+                    if (loginMode && ask == loadAsk) {
+                        initialLoginCookie = null
+                        load(page.url)
+                    }
+                }
             } else {
-                load(LOGIN_URL)
+                load(page.url)
             }
         }
     }
 
+    fun closeLogin() {
+        loadAsk++
+        if (!loginMode) return
+        loginMode = false
+        initialLoginCookie = null
+        loadSeq++
+        web?.stopLoading()
+        status.value = EngineStatus()
+    }
+
     private fun load(url: String) {
         val w = web ?: return
-        log("loading ${url.substringBefore('?')}")
+        log("loading ${hostOf(url)}")
         wanted = url
         val ask = ++loadAsk
         val seq = loadSeq
         status.update {
             it.copy(
-                phase = Phase.LOADING, error = null, painted = false, progress = 0,
+                phase = Phase.LOADING, url = url, error = null, painted = false, progress = 0,
                 login = if (loginMode) LoginStage.LOADING else LoginStage.NONE,
             )
         }
+        configureBrowser(w, hostOf(url) == PLAYER_HOST)
         w.loadUrl(url)
         // A load that never starts would otherwise leave everything waiting for good.
         main.postDelayed({
@@ -515,6 +552,7 @@ object PlayerEngine {
         wanted = ""
         retries = 0
         loginMode = false
+        initialLoginCookie = null
         sessionDoubts = 0
         pageRegistered = false
         pageJoined = false
@@ -729,7 +767,8 @@ object PlayerEngine {
         log("player ready: Spotify $version, logged in ${anonymous?.let { !it } ?: "?"}, operations cached ${info.optBoolean("cached")}, relay $relayMode")
 
         if (loginMode) {
-            // The login page handed over to the web player. Its token decides, not the address or a cookie.
+            if (!onPlayerPage || status.value.login != LoginStage.CONFIRMING) return
+            // A session was not confirmed at navigation time. Wait for the player to confirm it.
             status.update { it.copy(anonymous = anonymous, spotify = version) }
             if (anonymous == false) established() else confirmLogin(loadSeq, 0)
             return
@@ -771,10 +810,27 @@ object PlayerEngine {
 
     // ---- Logging in with Spotify's page ----
 
+    /** A fresh cookie on Spotify's return to the player lets the UI open while the player starts. */
+    private fun acceptNewLoginCookie(url: String) {
+        if (!loginMode || status.value.login != LoginStage.CONFIRMING) return
+        if (Uri.parse(url).let { it.scheme != "https" || it.encodedAuthority != PLAYER_HOST }) return
+        val cookie = Session.cookieSpDc() ?: return
+        if (cookie == initialLoginCookie) return
+        log("login: Spotify returned a new session")
+        loginMode = false
+        initialLoginCookie = null
+        sessionDoubts = 0
+        retries = 0
+        status.update { it.copy(login = LoginStage.NONE) }
+        flushCookies()
+        Prefs.signIn(cookie)
+    }
+
     private fun established() {
         val cookie = Session.cookieSpDc()
         log("login: the web player has a session" + if (cookie == null) " (its cookie can't be read)" else "")
         loginMode = false
+        initialLoginCookie = null
         sessionDoubts = 0
         retries = 0
         status.update { it.copy(phase = Phase.READY, error = null, anonymous = false, login = LoginStage.NONE) }
@@ -797,12 +853,12 @@ object PlayerEngine {
                         anonymous == false -> established()
                         // The page can't say who is logged in (Spotify renamed something, or the page
                         // is stuck): the session cookie is the next best sign.
-                        anonymous == null && n >= 2 && Session.cookieSpDc() != null -> established()
+                        anonymous == null && n >= 2 && Session.cookieSpDc()?.let { it != initialLoginCookie } == true -> established()
                         n < 3 -> confirmLogin(seq, n + 1)
                         loginBounces < 1 -> {
                             loginBounces++
-                            log("login: the web player came back without a session: showing the login page again")
-                            load(LOGIN_URL)
+                            log("login: the web player came back without a session: showing the account page again")
+                            load(accountPage.url)
                         }
                         else -> failLogin("Spotify sent the page back without logging in. Try again starts over with a clean page.")
                     }
@@ -826,34 +882,48 @@ object PlayerEngine {
         status.update { it.copy(phase = Phase.FAILED, error = why, login = LoginStage.FAILED) }
     }
 
-    /** Looks at a login page until something is on it, so the user never gets a blank page. */
-    private fun watchLoginPage(seq: Int) {
+    /** Reveal the account page as soon as it can be used. */
+    private fun watchLoginPage(seq: Int, url: String) {
         if (probing == seq) return
         probing = seq
-        probeLoginPage(seq, 0)
+        probeLoginPage(seq, loadAsk, marketSignupUri(url), 0)
     }
 
-    private fun probeLoginPage(seq: Int, n: Int) {
-        main.postDelayed({
-            val w = web
-            if (seq != loadSeq || !loginMode || w == null || status.value.login != LoginStage.LOADING) return@postDelayed
-            w.evaluateJavascript(CONTENT_PROBE) { r ->
-                if (seq != loadSeq || !loginMode || status.value.login != LoginStage.LOADING) return@evaluateJavascript
-                val found = r.orEmpty().trim('"').toIntOrNull() ?: -1
-                when {
-                    // Something to see, or the page can't be looked at but the WebView says it drew.
-                    found > 0 || (found < 0 && commitVisible && n >= 2) ->
-                        status.update { it.copy(painted = true, error = null, login = LoginStage.SHOWN) }
-                    n == 5 && !loginReloaded -> {
-                        loginReloaded = true
-                        log("login: the page is blank, loading it once more")
-                        w.reload()
-                    }
-                    n >= 9 -> failLogin("Spotify's login page stayed blank.")
-                    else -> probeLoginPage(seq, n + 1)
+    private fun marketSignupUri(url: String): Uri? = Uri.parse(url).takeIf {
+        it.scheme == "https" && it.encodedAuthority == "www.spotify.com" &&
+            SIGNUP_PATH.matches(it.path.orEmpty())
+    }
+
+    private fun probeLoginPage(seq: Int, ask: Int, signup: Uri?, attempt: Int) {
+        fun current(): Boolean {
+            val stage = status.value.login
+            return seq == loadSeq && ask == loadAsk && loginMode && !onPlayerPage &&
+                (stage == LoginStage.LOADING || stage == LoginStage.SHOWN)
+        }
+
+        if (!current()) return
+        web?.evaluateJavascript(ACCOUNT_PAGE_PROBE) { raw ->
+            if (!current()) return@evaluateJavascript
+            val result = runCatching { JSONArray(raw) }.getOrNull()
+            if (signup != null && !followedSignupMarket) {
+                val suggested = marketSignupUri(result?.optString(1).orEmpty())
+                if (suggested != null && suggested.path != signup.path) {
+                    followedSignupMarket = true
+                    log("signup: following Spotify's regional page")
+                    load(suggested.toString())
+                    return@evaluateJavascript
                 }
             }
-        }, if (n == 0) 400 else 1_000)
+            if (accountDocumentReady && result?.optBoolean(0) == true) {
+                status.update { it.copy(painted = true, error = null, login = LoginStage.SHOWN) }
+            }
+            val shown = status.value.login == LoginStage.SHOWN
+            if (!shown && attempt >= 24) {
+                failLogin("Spotify's account page stayed blank.")
+            } else if (!shown || signup != null && !followedSignupMarket && attempt < 8) {
+                main.postDelayed({ probeLoginPage(seq, ask, signup, attempt + 1) }, if (attempt < 8) 250L else 750L)
+            }
+        }
     }
 
     // ---- When a page doesn't load ----
@@ -886,12 +956,13 @@ object PlayerEngine {
     private fun bootFailed(why: String) {
         if (loginMode) {
             val cookie = Session.cookieSpDc()
-            if (cookie == null) {
+            if (cookie == null || cookie == initialLoginCookie || status.value.login != LoginStage.CONFIRMING) {
                 failLogin(why)
             } else {
                 // The login itself worked. Go into the app, where Settings > Player shows what is wrong with the player.
                 log("login: the session cookie is there, but the player didn't start")
                 loginMode = false
+                initialLoginCookie = null
                 status.update { it.copy(login = LoginStage.NONE) }
                 flushCookies()
                 Prefs.signIn(cookie)
@@ -987,10 +1058,8 @@ object PlayerEngine {
         // Made right away, also with no activity around; the UI attaches it when it next draws.
         create()
         generation.value = generation.value + 1
-        if (loginMode) load(LOGIN_URL) else if (Prefs.loggedIn.value) load(HOME)
+        if (loginMode) load(accountPage.url) else if (Prefs.loggedIn.value) load(HOME)
     }
-
-    private fun isSpotify(host: String): Boolean = host == "spotify.com" || host.endsWith(".spotify.com")
 
     private fun hostOf(url: String?): String = try {
         Uri.parse(url.orEmpty()).host.orEmpty().lowercase()
@@ -1008,16 +1077,15 @@ object PlayerEngine {
             domStorageEnabled = true
             mediaPlaybackRequiresUserGesture = false
             useWideViewPort = true
-            loadWithOverviewMode = true
+            loadWithOverviewMode = false
             javaScriptCanOpenWindowsAutomatically = true
             setSupportMultipleWindows(false)
         }
-        val missing = Spoof.applyTo(w.settings, chromeMajor)
-        log(
-            "WebView $webViewVersion, acting as Chrome $chromeMajor on Linux" +
-                (if (webViewTooOld) " (older than Spotify supports: claiming a newer one)" else "") +
-                if (missing.isEmpty()) "" else ", not available: " + missing.joinToString(),
-        )
+        playerBrowser = false
+        defaultUserAgentMetadata = if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+            runCatching { WebSettingsCompat.getUserAgentMetadata(w.settings) }.getOrNull()
+        } else null
+        log("WebView $webViewVersion")
         if (Build.VERSION.SDK_INT >= 26) w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
 
         CookieManager.getInstance().setAcceptCookie(true)
@@ -1033,6 +1101,23 @@ object PlayerEngine {
         web = w
         setInteractive(false)
         return w
+    }
+
+    /** Use the standard WebView profile for credentials and the desktop profile for playback. */
+    private fun configureBrowser(w: WebView, forPlayer: Boolean) {
+        if (playerBrowser == forPlayer) return
+        playerBrowser = forPlayer
+        w.settings.loadWithOverviewMode = forPlayer
+        if (forPlayer) {
+            val missing = Spoof.applyTo(w.settings, chromeMajor)
+            log("player browser: Chrome $chromeMajor on Linux" +
+                if (missing.isEmpty()) "" else ", not available: " + missing.joinToString())
+        } else {
+            w.settings.userAgentString = null
+            defaultUserAgentMetadata?.let {
+                runCatching { WebSettingsCompat.setUserAgentMetadata(w.settings, it) }
+            }
+        }
     }
 
     /**
@@ -1080,7 +1165,7 @@ object PlayerEngine {
     private fun installDocumentStartScript(w: WebView): Boolean {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return false
         return try {
-            WebViewCompat.addDocumentStartJavaScript(w, script, setOf("https://*.spotify.com"))
+            WebViewCompat.addDocumentStartJavaScript(w, script, setOf("https://$PLAYER_HOST"))
             true
         } catch (e: Exception) {
             Log.w(TAG, "document start script failed", e)
@@ -1107,7 +1192,7 @@ object PlayerEngine {
 
         override fun onConsoleMessage(message: ConsoleMessage): Boolean {
             // Page errors help when a page stays blank. Once the player runs, Spotify's own noise isn't interesting.
-            if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR && status.value.phase != Phase.READY && pageNotes++ < 30) {
+            if (onPlayerPage && !loginMode && message.messageLevel() == ConsoleMessage.MessageLevel.ERROR && status.value.phase != Phase.READY && pageNotes++ < 30) {
                 // With the file and line: on an old WebView that is what names the function it lacks.
                 val file = message.sourceId().orEmpty().substringBefore('?').substringAfterLast('/').take(50)
                 log("page error: " + message.message().take(200) + if (file.isEmpty()) "" else " ($file:${message.lineNumber()})")
@@ -1124,11 +1209,28 @@ object PlayerEngine {
 
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             if (!request.isForMainFrame) return false
-            val url = request.url
+            return handleNavigation(view, request.url)
+        }
+
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean =
+            handleNavigation(view, Uri.parse(url))
+
+        private fun handleNavigation(view: WebView, url: Uri): Boolean {
             val host = url.host.orEmpty().lowercase()
             val allowed = url.scheme == "https" && NAV_HOSTS.any { host == it || host.endsWith(".$it") }
-            if (!allowed) log("didn't open ${url.scheme}://$host (not a Spotify or login site)")
-            return !allowed
+            if (!allowed) {
+                log("didn't open ${url.scheme}://$host (not a Spotify or login site)")
+                return true
+            }
+            if (view === web && loginMode && playerBrowser != (host == PLAYER_HOST)) {
+                // Changing the user agent during a load can restart that load. Start the new page
+                // with the right browser profile after stopping the navigation in progress.
+                view.stopLoading()
+                load(url.toString())
+                return true
+            }
+            return false
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
@@ -1140,7 +1242,7 @@ object PlayerEngine {
             pageJoined = false
             pageNotes = 0
             if (onPlayerPage) drmAsked = false
-            commitVisible = false
+            accountDocumentReady = false
             sessionAnswer = null
             failCalls(PageReloaded())
             if (url == null || url.startsWith("about:")) return
@@ -1154,7 +1256,7 @@ object PlayerEngine {
                     },
                 )
             }
-            if (!docStart && isSpotify(host)) view.evaluateJavascript(script, null)
+            if (!docStart && onPlayerPage) view.evaluateJavascript(script, null)
             if (onPlayerPage) {
                 // If the script inside never reports back (it does within 90 seconds), say so instead of loading forever.
                 main.postDelayed({
@@ -1162,15 +1264,20 @@ object PlayerEngine {
                 }, BOOT_TIMEOUT_MS)
             } else if (loginMode) {
                 main.postDelayed({
-                    if (seq == loadSeq && loginMode && status.value.login == LoginStage.LOADING) failLogin("The login page didn't load in time.")
+                    if (seq == loadSeq && loginMode && status.value.login == LoginStage.LOADING) failLogin("The account page didn't load in time.")
                 }, LOGIN_PAGE_TIMEOUT_MS)
             }
         }
 
         override fun onPageCommitVisible(view: WebView, url: String?) {
-            if (view !== web) return
-            commitVisible = true
-            if (loginMode && !onPlayerPage) watchLoginPage(loadSeq) else status.update { it.copy(painted = true) }
+            if (view !== web || url == null || hostOf(url) != hostOf(view.url)) return
+            if (onPlayerPage) acceptNewLoginCookie(url)
+            if (loginMode && !onPlayerPage) {
+                accountDocumentReady = true
+                watchLoginPage(loadSeq, url)
+            } else {
+                status.update { it.copy(painted = true) }
+            }
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
@@ -1180,11 +1287,18 @@ object PlayerEngine {
 
         override fun onPageFinished(view: WebView, url: String?) {
             if (view !== web || url == null || url.startsWith("about:")) return
-            log("page loaded: ${url.substringBefore('?')}")
-            // Both parts of the script are guarded, so running it again is harmless. Only on Spotify's
-            // own pages: Google, Facebook and Apple sign-in pages are left as they are.
-            if (isSpotify(hostOf(url))) view.evaluateJavascript(script, null)
-            if (loginMode && hostOf(url) != PLAYER_HOST) watchLoginPage(loadSeq) else status.update { it.copy(painted = true) }
+            log("page loaded: ${hostOf(url)}")
+            if (onPlayerPage && hostOf(url) == PLAYER_HOST && hostOf(view.url) == PLAYER_HOST) {
+                if (url == view.url) acceptNewLoginCookie(url)
+                view.evaluateJavascript(script, null)
+            }
+            if (loginMode && !onPlayerPage && url == view.url) {
+                // Some older WebViews report a completed document without a visual callback.
+                accountDocumentReady = true
+                watchLoginPage(loadSeq, url)
+            } else if (!loginMode || onPlayerPage) {
+                status.update { it.copy(painted = true) }
+            }
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -1192,7 +1306,7 @@ object PlayerEngine {
             if (!request.isForMainFrame) {
                 // One of the page's own files didn't arrive. Worth a line while the player isn't up yet.
                 val what = error.description?.toString().orEmpty()
-                if (status.value.phase != Phase.READY && "ERR_ABORTED" !in what && "BLOCKED_BY_CLIENT" !in what && pageNotes++ < 30) {
+                if (!loginMode && status.value.phase != Phase.READY && "ERR_ABORTED" !in what && "BLOCKED_BY_CLIENT" !in what && pageNotes++ < 30) {
                     log("didn't load: ${request.url.host}/${request.url.lastPathSegment.orEmpty().take(50)}: $what")
                 }
                 return

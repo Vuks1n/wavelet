@@ -14,6 +14,14 @@ It is for personal sideloading only. It is not on the Play Store and is not affi
 
 ## Status
 
+- **1.1.0** restores the 0.5.1 mobile account flow with login and registration. The app ID,
+  release identity and direct LARP RPC contract are unchanged from 1.0.0. AccountTest covers
+  routes and viewport changes, and MotionTest checks animation, freeze and resume on a frame clock.
+  Keep the alternative session field masked. Keep account URLs, parameters and console output
+  out of logs. Only the player receives the playback script.
+- Motion.kt holds drawing clocks and press interactions. Skyline.kt layers the static assets from
+  design/skyline and translates the train independently. Honor Reduce motion and Android's system
+  animation scale. The dock has a landscape variant. Keep scroll state for tabs.
 - **1.0.0** is the first stable release. Keep builds off push. The manual Release workflow takes the
   stable tag, builds assembleRelease, restores the existing signing identity only for signing,
   checks the stable certificate and creates a draft. The stable app ID is dev.wavelet.player, so it can coexist with the differently signed dev.wavelet.app beta. Review the APK and publish as stable.
@@ -120,7 +128,7 @@ Don't upgrade these unless a build error forces it.
 
 ## Product decisions already made (don't undo them)
 
-- **Platform spoof is always on and hidden from the user.** The WebView claims to be desktop
+- **Only the player uses a desktop profile.** Account pages use the standard mobile WebView. The player claims to be desktop
   Chrome on Linux, with the Chrome version of the device's real WebView (a WebView older than
   `MIN_WEBVIEW` claims `CLAIMED_CHROME` instead, see "Old WebViews"). Three places tell the same
   story: the User-Agent string and the client hint headers (`Spoof` in `web/PlayerEngine.kt`), and
@@ -137,13 +145,13 @@ Don't upgrade these unless a build error forces it.
   remove and Clear.
 - **Login**: phone: real Spotify login page in the WebView, or paste the `sp_dc` cookie.
   TV: QR code (see below), or the login page on the TV. A login with the page counts once the web
-  player itself says somebody is logged in; a pasted or QR cookie counts at once and is checked
+  player confirms a session or a new session arrives on the HTTPS return to the player. A pasted or QR cookie counts at once and is checked
   when the player loads (see "Login").
-- The 1.0 look uses ink surfaces, bright lime and mint, album-based colors, Space Grotesk headings,
+- The 1.1 look uses ink surfaces, bright lime and mint, album-based colors, Space Grotesk headings,
   DM Sans and the W mark in docs/logo.svg. Identity.kt contains the marks, static curves, vinyl,
   missing-cover patterns, feature cards and direct companion settings. PhoneShell.kt keeps the
   collapsible bottom dock with labeled tabs, mini player and adaptive full player. Keep floating
-  controls opaque. The files under design/ are historical studies.
+  controls opaque. The earlier look-0.4 and preview directories are historical studies.
 
 ## How it works
 
@@ -151,7 +159,7 @@ Don't upgrade these unless a build error forces it.
 MainActivity (Compose)
  ├─ EngineHost (ui/Root.kt): the app's ONE WebView, owned by PlayerEngine
  │    hidden player: alpha 0, 1100x720dp, untouchable, loads https://open.spotify.com/
- │    web login:     same WebView shown under a top bar, loads accounts.spotify.com/login
+ │    account page:  same WebView in a native PlayerViewport below the Compose toolbar
  │    assets/wavelet.js (document start) ──► WaveletBridge.postMessage(JSON) ──► PlayerEngine.onPageMessage
  │                                        ◄── evaluateJavascript("__wv.…")  ◄──
  │    the page's Spotify Connect requests ──► 'net' message ──► web/Relay.kt (OkHttp) ──► Spotify
@@ -452,14 +460,14 @@ the old volume is restored after. `AdBlock.kt` only refuses third-party ad serve
 
 `Prefs.loggedIn` (stored as `signed_in`) is what the UI follows.
 
-- **With Spotify's page** (`openLogin` → `LOGIN_URL`): the WebView is in front only while a login
-  page with something on it is there (`LoginStage.SHOWN`; a probe counts text and controls, a blank
-  page is reloaded once and then reported). When Spotify sends the page on to open.spotify.com the
-  stage is `CONFIRMING` ("Signing you in…") and the web player's own token decides: not anonymous →
-  `established()` → `Prefs.signIn`. The address or the cookie alone decide nothing: Spotify also
-  sends people back who are not logged in. Still anonymous after a few asks → the login page once
-  more → then `FAILED`, and "Try again" starts over with every cookie and stored page wiped
-  (`openLogin(clean = true)`).
+- **With Spotify’s page** (`AccountPage.LOGIN` or `AccountPage.SIGN_UP`): the native
+  `PlayerViewport` is resized for the keyboard and only placed on top of the UI at
+  `LoginStage.SHOWN`. The app checks that the account page has rendered content. A regional
+  suggestion is followed once, only to a sign-up path on the HTTPS www.spotify.com site.
+  On return to open.spotify.com, the player confirms the session or a newly issued Spotify
+  session is accepted. An existing unchanged session by itself is insufficient. A blank page
+  or a timeout offers a retry. Registration can also open in the browser, followed by a
+  separate login inside Wavelet.
 - **Pasted or QR cookie** (`Session.applySpDc`): logged in at once. If the player then says nobody
   is logged in, the page is loaded once more (and the cookie put back if the WebView lost it)
   before `EngineEvent.LoggedOut` logs the app out with a message. One anonymous reading is never

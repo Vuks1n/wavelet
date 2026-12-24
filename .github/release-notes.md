@@ -1,22 +1,20 @@
-![Wavelet](https://raw.githubusercontent.com/Vuks1n/wavelet/v1.0.0/docs/banner.png)
+![Wavelet](https://raw.githubusercontent.com/Vuks1n/wavelet/v1.1.0/docs/banner.png)
 
-**[Download Wavelet.apk](https://github.com/Vuks1n/wavelet/releases/download/v1.0.0/Wavelet.apk)** · [Get LARP RPC](https://github.com/Vuks1n/Larpc/releases/latest) · [Setup guide](https://github.com/Vuks1n/wavelet/blob/v1.0.0/README.md#share-on-discord)
+**[Download Wavelet.apk](https://github.com/Vuks1n/wavelet/releases/download/v1.1.0/Wavelet.apk)** · [Watch the 15-second preview](https://github.com/Vuks1n/wavelet/releases/download/v1.1.0/Wavelet-motion.mp4) · [Get LARP RPC](https://github.com/Vuks1n/Larpc/releases/latest)
 
-**Moving from 0.5.x** — Install Wavelet.apk and open the new W icon. Sign in once. This stable edition installs alongside the older apps because they used different signing keys. Your beta, settings and local history remain on the device. They do not transfer automatically. Close the older app before using TV features.
+Install this stable update over **Wavelet 1.0.0**. Keep the existing installation and its data. Coming from 0.5.x? The stable edition installs separately. Open the W icon and sign in once.
 
-## What changed
+## Log in or sign up
 
-- New Wavelet logo, launcher icon, notification icon and TV banner.
-- Album colors, a vinyl feature on Home, fresh cover designs for missing artwork and labeled navigation.
-- Choose a list or grid for your library. Use the new seek bar, TV controls and Discord shortcut from Now playing.
-- Direct playback sync with LARP RPC 1.5.0 or later on Android 8+. This connection works without Android Notification access.
+Choose **Log in** or **Sign up** on your phone or TV. Both open Spotify’s own account pages. This release brings back the 0.5.1 account flow, including its mobile browser layout, regional sign-up routing and retry controls. If the sign-up page stalls, choose **Sign up in browser**, then return to Wavelet and tap **Log in**. Keep Android System WebView up to date.
 
-## Share a song on Discord
+## What moves
 
-1. Install both updates on the same phone. In Wavelet, open **Settings** and turn on **Discord via LARP RPC**.
-2. Tap **Open LARP RPC**. Connect Wavelet if prompted. Play a song and tap **Check playback**.
-3. Choose **Start Wavelet sharing** in LARP RPC. If automatic sharing is already running, return to Wavelet.
+- Look for the night train, blinking rooftop cat and shooting star. Swipe the featured card on Home to browse recommendations.
+- Tap the mini player to open the record sleeve. Swipe across the cover to change tracks or pull it down to close. The disc stops on pause.
+- Switch tabs without losing your scroll position. In landscape the mini player and navigation sit side by side on wider phones.
+- Open **Settings → Appearance → Reduce motion** for still scenes and shorter transitions. Android’s animation setting also applies.
 
-This opt-in shares the current title, artist, timing and public track link when available. Pauses, ads and stale playback clear the song. Turn the switch off to disconnect. Discord must be signed in and able to run in the background.
+Direct Discord sharing remains optional. Use **Settings → Discord via LARP RPC** with [LARP RPC 1.5.0 or later](https://github.com/Vuks1n/Larpc/releases/latest).
 
-The UI and playback link were checked with synthetic metadata on Android. Live account playback, Discord profile rendering and casting to a physical TV still depend on your devices and services.
+The preview uses sample titles and silent Android screen captures. Account routing, layouts, motion and sharing rules were checked offline. Live sign-in, playback, Discord rendering and physical TV playback depend on the device and services.

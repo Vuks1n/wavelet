@@ -40,6 +40,9 @@ class ScreenTest {
     fun television() = render("tv", 960, 540)
 
     private fun render(mode: String, w: Int, h: Int) {
+        // Give animations a deterministic clock instead of running infinite vsync callbacks to idle.
+        org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+        org.robolectric.shadows.ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16))
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val a = controller.get()
         Prefs.init(a)

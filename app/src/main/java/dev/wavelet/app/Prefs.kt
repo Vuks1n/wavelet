@@ -35,6 +35,7 @@ object Prefs {
 
     val loggedIn = MutableStateFlow(false)
     val larp = MutableStateFlow(false)
+    val reduceMotion = MutableStateFlow(false)
     val adblock = MutableStateFlow(true)
     val dynamicColor = MutableStateFlow(true)
     val blocked = MutableStateFlow(0)
@@ -43,6 +44,7 @@ object Prefs {
     fun init(ctx: Context) {
         sp = ctx.getSharedPreferences("wavelet", Context.MODE_PRIVATE)
         larp.value = sp.getBoolean("larp", false)
+        reduceMotion.value = sp.getBoolean("reduce_motion", false)
         adblock.value = sp.getBoolean("adblock", true)
         dynamicColor.value = sp.getBoolean("dynamic_color", true)
         blocked.value = sp.getInt("blocked", 0)
@@ -92,6 +94,11 @@ object Prefs {
         set(v) {
             sp.edit().putString("ops_cache", v).apply()
         }
+
+    fun setReduceMotion(on: Boolean) {
+        reduceMotion.value = on
+        sp.edit().putBoolean("reduce_motion", on).apply()
+    }
 
     fun setAdblock(on: Boolean) {
         adblock.value = on

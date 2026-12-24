@@ -5,11 +5,16 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.ComposeView
+import androidx.core.view.ViewCompat
 import dev.wavelet.app.share.ShareReceiver
+import dev.wavelet.app.ui.PlayerViewport
 import dev.wavelet.app.ui.WaveletRoot
 import dev.wavelet.app.web.PlayerEngine
 
@@ -17,7 +22,8 @@ class MainActivity : ComponentActivity() {
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
         Session.syncFromCookies()
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -26,7 +32,16 @@ class MainActivity : ComponentActivity() {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         val tv = isTv(this)
-        setContent { WaveletRoot(tv) }
+        val root = FrameLayout(this)
+        val player = PlayerViewport(this)
+        val ui = ComposeView(this).apply { setContent { WaveletRoot(tv, player) } }
+        root.addView(player)
+        root.addView(ui, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            player.updateInsets(insets)
+            insets
+        }
+        setContentView(root)
     }
 
     override fun onStop() {

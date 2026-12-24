@@ -14,6 +14,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,26 +40,26 @@ import androidx.compose.ui.unit.sp
 import androidx.core.graphics.ColorUtils
 import androidx.palette.graphics.Palette
 import dev.wavelet.app.loadBitmap
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.max
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * [accent] is the color of the buttons and marks. [b1] and [b2] are the two soft glows behind every
  * screen, [b1] also lights the now-playing screen, and all three fill covers that have no picture.
- * Lime and green by default. With dynamic color on, all four come from the album art: its main
+ * Lime and twilight violet by default. With dynamic color on, all four come from the album art: its main
  * color, or white and grey when the cover has no color to speak of.
  */
 data class AppColors(val accent: Color, val b1: Color, val b2: Color, val b3: Color)
 
-val Lime = Color(0xFFC7FF56)
-val DefaultColors = AppColors(Lime, Color(0xFF98D835), Color(0xFF46D888), Color(0xFF33B3C6))
+val Lime = Color(0xFFC0FF78)
+val DefaultColors = AppColors(Lime, Color(0xFF9458F5), Color(0xFF707DFF), Color(0xFF46D8B3))
 
 // The fixed part of the look: a black page, the solid grey of bars and buttons, and a hairline around them.
-val Bg = Color(0xFF090C11)
-val Surface = Color(0xFF11161E)
-val SurfaceHigh = Color(0xFF1B222D)
+val Bg = Color(0xFF0C0C18)
+val Surface = Color(0xFF151521)
+val SurfaceHigh = Color(0xFF212132)
 val Hairline = Color.White.copy(alpha = 0.10f)
 val LocalColors = compositionLocalOf { DefaultColors }
 
@@ -79,8 +80,8 @@ val PhoneDims = Dims(false, 150.dp, 18.dp, 16.dp, 32.sp, 22.sp, 15.sp, 13.sp, 52
 val TvDims = Dims(true, 168.dp, 36.dp, 26.dp, 34.sp, 22.sp, 16.sp, 13.sp, 56.dp)
 val LocalDims = staticCompositionLocalOf { PhoneDims }
 
-val Dim = Color(0xFFB7BFCB)
-val Faint = Color(0xFF929EAE)
+val Dim = Color(0xFFBFBDD1)
+val Faint = Color(0xFFA5A4BC)
 val OnAccent = Color(0xFF0A1308)
 val Green = Color(0xFF5EDC8A)
 val Amber = Color(0xFFFFB340)
@@ -88,6 +89,14 @@ val Pink = Color(0xFFFF6B9A)
 
 @Composable
 fun WaveletTheme(colors: AppColors, dims: Dims, content: @Composable () -> Unit) {
+    val reduce by dev.wavelet.app.Prefs.reduceMotion.collectAsState()
+    val ctx = LocalContext.current
+    var motion by remember { mutableStateOf(false) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(ctx) {
+        motion = android.provider.Settings.Global.getFloat(ctx.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+        onPauseOrDispose { motion = false }
+    }
     val scheme = darkColorScheme(
         primary = colors.accent,
         onPrimary = OnAccent,
@@ -102,6 +111,7 @@ fun WaveletTheme(colors: AppColors, dims: Dims, content: @Composable () -> Unit)
     )) {
         CompositionLocalProvider(
             LocalColors provides colors,
+            LocalMotion provides (motion && !reduce),
             LocalDims provides dims,
             LocalContentColor provides Color.White,
             content = content,
@@ -123,7 +133,7 @@ fun rememberAppColors(art: String, enabled: Boolean): AppColors {
         val palette = withContext(Dispatchers.Default) { Palette.from(bmp).generate() }
         target = fromPalette(palette)
     }
-    val spec = tween<Color>(1200)
+    val spec = tween<Color>(if (dev.wavelet.app.Prefs.reduceMotion.collectAsState().value) 100 else 780)
     return AppColors(
         animateColorAsState(target.accent, spec, label = "accent").value,
         animateColorAsState(target.b1, spec, label = "b1").value,
@@ -204,7 +214,7 @@ fun AppBackground(modifier: Modifier = Modifier) {
         modifier.fillMaxSize().background(Bg).drawWithCache {
             val w = size.width
             val h = size.height
-            val one = Brush.radialGradient(listOf(c.b1.copy(alpha = 0.115f), Color.Transparent), Offset(w * 0.15f, h * 0.06f), w * 0.78f)
+            val one = Brush.radialGradient(listOf(c.b1.copy(alpha = 0.18f), Color.Transparent), Offset(w * 0.15f, h * 0.06f), w * 0.78f)
             val two = Brush.radialGradient(listOf(c.b2.copy(alpha = 0.065f), Color.Transparent), Offset(w * 1.05f, h * 0.56f), w * 0.7f)
             onDrawBehind {
                 drawRect(one)
@@ -216,4 +226,4 @@ fun AppBackground(modifier: Modifier = Modifier) {
 
 /** The solid color of the bars that float over content (mini player, TV player bar), with a touch of the current color. */
 @Composable
-fun tintedSurface(): Color = lerp(Color(0xFF161E28), LocalColors.current.b1, 0.08f)
+fun tintedSurface(): Color = lerp(Color(0xFF1A1A2C), LocalColors.current.b1, 0.08f)

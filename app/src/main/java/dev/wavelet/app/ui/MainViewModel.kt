@@ -31,10 +31,12 @@ import dev.wavelet.app.api.SearchData
 import dev.wavelet.app.api.Shelf
 import dev.wavelet.app.pair.PairClient
 import dev.wavelet.app.service.PlaybackService
+import dev.wavelet.app.web.AccountPage
 import dev.wavelet.app.web.EngineEvent
 import dev.wavelet.app.web.Phase
-import dev.wavelet.app.web.PlayerException
 import dev.wavelet.app.web.PlayerEngine
+import dev.wavelet.app.web.PlayerException
+import java.util.TimeZone
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -49,7 +51,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.TimeZone
 
 /** Loading state for one screen section. */
 data class Section<T>(val loading: Boolean = true, val data: T? = null, val error: String? = null)
@@ -92,7 +93,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var showSettings by mutableStateOf(false)
     /** The phone's "Play on TV" card. */
     var showShare by mutableStateOf(false)
-    var webLogin by mutableStateOf(false)
+    var accountPage by mutableStateOf<AccountPage?>(null)
     var libFilter by mutableStateOf(LibFilter.PLAYLISTS)
     var liked by mutableStateOf(false)
         private set
@@ -115,7 +116,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             Prefs.loggedIn.collectLatest { loggedIn ->
                 if (loggedIn) {
-                    webLogin = false
+                    accountPage = null
                     refreshAll()
                 }
             }
@@ -529,7 +530,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         selectTab(Tab.HOME)
         showNow = false
         showSettings = false
-        webLogin = false
+        accountPage = null
         home.value = Section()
         discover.value = Section()
         library.value = Section()
