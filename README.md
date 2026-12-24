@@ -18,7 +18,6 @@ A native Android player for your Spotify library, with album colors, background 
   <img src="docs/player.png" width="23%" alt="Full player with a seek bar and TV and Discord shortcuts">
   <img src="docs/settings.png" width="23%" alt="Settings with Discord sharing switched off">
   <br><sub>Android screens with sample titles and Wavelet’s cover designs</sub>
-  <br><a href="https://github.com/Vuks1n/wavelet/releases/download/v1.1.0/Wavelet-motion.mp4">Watch 15 seconds of Wavelet in motion</a>
 </p>
 
 ## Log in or sign up

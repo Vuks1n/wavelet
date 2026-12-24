@@ -1,6 +1,6 @@
 ![Wavelet](https://raw.githubusercontent.com/Vuks1n/wavelet/v1.1.0/docs/banner.png)
 
-**[Download Wavelet.apk](https://github.com/Vuks1n/wavelet/releases/download/v1.1.0/Wavelet.apk)** · [Watch the 15-second preview](https://github.com/Vuks1n/wavelet/releases/download/v1.1.0/Wavelet-motion.mp4) · [Get LARP RPC](https://github.com/Vuks1n/Larpc/releases/latest)
+**[Download Wavelet.apk](https://github.com/Vuks1n/wavelet/releases/download/v1.1.0/Wavelet.apk)** · [Get LARP RPC](https://github.com/Vuks1n/Larpc/releases/latest)
 
 Install this stable update over **Wavelet 1.0.0**. Keep the existing installation and its data. Coming from 0.5.x? The stable edition installs separately. Open the W icon and sign in once.
 
@@ -17,4 +17,4 @@ Choose **Log in** or **Sign up** on your phone or TV. Both open Spotify’s own 
 
 Direct Discord sharing remains optional. Use **Settings → Discord via LARP RPC** with [LARP RPC 1.5.0 or later](https://github.com/Vuks1n/Larpc/releases/latest).
 
-The preview uses sample titles and silent Android screen captures. Account routing, layouts, motion and sharing rules were checked offline. Live sign-in, playback, Discord rendering and physical TV playback depend on the device and services.
+All 14 offline tests passed. The signed APK upgraded 1.0.0 in place on an Android 9 emulator and connected to LARP RPC. The emulators could not reach Spotify to complete sign-in or registration. Live playback, Discord profile display and physical TV playback remain unverified.
