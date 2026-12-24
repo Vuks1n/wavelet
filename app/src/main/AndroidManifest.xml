@@ -18,6 +18,10 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
+    <queries>
+        <package android:name="app.larp.rpc" />
+    </queries>
+
     <application
         android:name=".WaveletApp"
         android:allowBackup="false"
@@ -27,6 +31,14 @@
         android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"
         android:theme="@style/Theme.Wavelet">
+
+        <!-- The read-only endpoint checks the calling UID and signing certificate.
+             Only the signed companion can request a current playback snapshot. -->
+        <provider
+            android:name=".LarpProvider"
+            android:authorities="dev.wavelet.app.larprpc"
+            android:exported="true"
+            android:grantUriPermissions="false" />
 
         <activity
             android:name=".MainActivity"

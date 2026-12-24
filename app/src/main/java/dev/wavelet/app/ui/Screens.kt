@@ -32,7 +32,6 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.History
@@ -60,6 +59,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.automirrored.rounded.ViewList
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -77,7 +82,6 @@ import androidx.compose.ui.unit.sp
 import dev.wavelet.app.BuildConfig
 import dev.wavelet.app.HistoryEntry
 import dev.wavelet.app.Prefs
-import dev.wavelet.app.Session
 import dev.wavelet.app.api.Item
 import dev.wavelet.app.api.Kind
 import dev.wavelet.app.api.Shelf
@@ -96,18 +100,23 @@ fun HomeScreen(vm: MainViewModel, pad: PaddingValues) {
     val d = LocalDims.current
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad) {
         item {
-            // A saved Home may say "Good morning" in the evening: Spotify's greeting only once it is fresh.
-            ScreenTitle(s.data?.greeting.takeIf { !s.loading } ?: greeting(null)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = d.pad, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Wordmark()
+                Spacer(Modifier.weight(1f))
                 if (!d.tv) RoundButton(Icons.Rounded.Settings, "Settings") { vm.showSettings = true }
             }
         }
         if (d.tv) item { TvHero(vm, now) }
         sectionState(s, { vm.loadHome() }) { data ->
-            item {
-                val quick = data.quick.ifEmpty { lib.data?.playlists.orEmpty() }
-                val tiles = (listOf(MainViewModel.LIKED) + quick).distinctBy { it.uri }
-                QuickGrid(tiles.take(if (d.tv) 8 else 6), if (d.tv) 4 else 2) { vm.open(it) }
+            val quick = data.quick.ifEmpty { lib.data?.playlists.orEmpty() }
+            val pick = if (d.tv) null else quick.firstOrNull() ?: data.shelves.firstNotNullOfOrNull { it.items.firstOrNull() }
+            if (pick != null) item {
+                Feature(pick, data.greeting?.takeIf { !s.loading && it.isNotBlank() } ?: greeting(null)) { vm.open(pick) }
             }
+            val tiles = (listOf(MainViewModel.LIKED) + quick).distinctBy { it.uri }.filterNot { it.uri == pick?.uri }
+            item { SectionTitle("Quick picks", if (d.tv) null else "Library") { vm.selectTab(Tab.LIBRARY) } }
+            item { QuickGrid(tiles.take(if (d.tv) 8 else 4), if (d.tv) 4 else 2) { vm.open(it) } }
             shelves(vm, data.shelves)
         }
     }
@@ -132,14 +141,14 @@ fun TvHero(vm: MainViewModel, now: NowPlaying) {
     val c = LocalColors.current
     val focus = rememberInitialFocus(vm.detail == null)
     val scale by animateFloatAsState(if (now.playing) 1f else 0.92f, label = "heroArt")
-    Row(Modifier.padding(horizontal = d.pad, vertical = 12.dp).height(230.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.padding(horizontal = d.pad, vertical = 12.dp).fillMaxWidth().panel(RoundedCornerShape(26.dp)).waves(c.accent, .10f).padding(24.dp).height(216.dp), verticalAlignment = Alignment.CenterVertically) {
         Art(
             now.art,
             Modifier.size(210.dp).graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             },
-            RoundedCornerShape(32.dp),
+            RoundedCornerShape(18.dp), now.title,
         )
         Spacer(Modifier.width(32.dp))
         Column(Modifier.weight(1f)) {
@@ -184,7 +193,7 @@ fun DiscoverScreen(vm: MainViewModel, pad: PaddingValues) {
         item { ScreenTitle("Discover") }
         sectionState(s, { vm.loadDiscover() }) { data ->
             val hero = data.shelves.firstOrNull()?.items?.firstOrNull { it.kind != Kind.TRACK }
-            if (hero != null) item { Hero(hero, data.shelves.first().title) { vm.open(hero) } }
+            if (hero != null) item { Feature(hero, data.shelves.first().title) { vm.open(hero) } }
             if (data.categories.isNotEmpty()) {
                 item { SectionTitle("Moods and genres") }
                 item { MoodGrid(data.categories.take(if (d.tv) 12 else 8), if (d.tv) 4 else 2) { vm.searchFor(it.name) } }
@@ -198,10 +207,14 @@ fun DiscoverScreen(vm: MainViewModel, pad: PaddingValues) {
 
 @Composable
 fun LibraryScreen(vm: MainViewModel, pad: PaddingValues) {
+    var grid by rememberSaveable { mutableStateOf(false) }
     val s by vm.library.collectAsState()
     val d = LocalDims.current
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad) {
-        item { ScreenTitle("Your library") }
+        item { ScreenTitle("Library") {
+            RoundButton(if (grid) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
+                if (grid) "List view" else "Grid view") { grid = !grid }
+        } }
         item {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = d.pad, vertical = 8.dp),
@@ -219,7 +232,20 @@ fun LibraryScreen(vm: MainViewModel, pad: PaddingValues) {
             if (list.isEmpty()) {
                 item { MessageBox("No saved ${vm.libFilter.label.lowercase()}", "Save some on Spotify and they'll show up here.") }
             }
-            items(list) { ItemRow(it, onClick = { vm.open(it) }) }
+            if (grid) {
+                val cols = if (d.tv) 4 else 2
+                items(list.chunked(cols)) { row ->
+                    Row(Modifier.fillMaxWidth().padding(horizontal = d.pad - 4.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { entry ->
+                            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                CoverCard(entry, onClick = { vm.open(entry) }, modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                        repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            } else items(list) { ItemRow(it, onClick = { vm.open(it) }) }
         }
     }
 }
@@ -238,9 +264,9 @@ fun SearchScreen(vm: MainViewModel, pad: PaddingValues) {
         item { ScreenTitle("Search") }
         item { SearchField(q, vm::setQuery, vm::submitSearch) }
         if (q.isBlank()) {
-            if (history.isEmpty()) {
-                item { MessageBox("Search for music", "Your past searches show up here.") }
-            } else {
+            if (history.isEmpty() && discover.data?.categories.isNullOrEmpty()) {
+                item { MessageBox("Find a favorite", "Search for a song, artist, album or playlist.") }
+            } else if (history.isNotEmpty()) {
                 item { SectionTitle("Recent searches", "Clear") { vm.clearHistory() } }
                 itemsIndexed(history) { i, e -> HistoryRow(e, onClick = { vm.openHistory(e) }, onRemove = { Prefs.removeHistory(i) }) }
             }
@@ -284,13 +310,13 @@ fun SearchScreen(vm: MainViewModel, pad: PaddingValues) {
 fun SearchField(value: String, onChange: (String) -> Unit, onSubmit: () -> Unit) {
     val d = LocalDims.current
     val c = LocalColors.current
-    val shape = RoundedCornerShape(50)
+    val shape = RoundedCornerShape(17.dp)
     val keyboard = LocalSoftwareKeyboardController.current
     BasicTextField(
         value = value,
         onValueChange = onChange,
         singleLine = true,
-        textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
+        textStyle = TextStyle(color = Color.White, fontFamily = BodyFace, fontSize = 16.sp),
         cursorBrush = SolidColor(c.accent),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = {
@@ -300,10 +326,10 @@ fun SearchField(value: String, onChange: (String) -> Unit, onSubmit: () -> Unit)
         modifier = Modifier.padding(horizontal = d.pad, vertical = 8.dp).fillMaxWidth().focusRing(shape, 1.02f).panel(shape, high = true),
         decorationBox = { inner ->
             Row(Modifier.height(54.dp).padding(start = 18.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Search, null, tint = Dim)
+                Icon(Icons.Rounded.Search, null, tint = c.accent)
                 Spacer(Modifier.width(10.dp))
                 Box(Modifier.weight(1f)) {
-                    if (value.isEmpty()) Text("Songs, artists, or playlists", color = Faint, fontSize = 16.sp)
+                    if (value.isEmpty()) Text("Songs, artists, albums", color = Faint, fontSize = 16.sp)
                     inner()
                 }
                 if (value.isNotEmpty()) {
@@ -352,23 +378,28 @@ fun DetailScreen(vm: MainViewModel, item: Item, pad: PaddingValues) {
         AppBackground()
         LazyColumn(Modifier.fillMaxSize(), contentPadding = pad) {
             item {
-                Row(Modifier.padding(horizontal = d.pad, vertical = 4.dp)) {
+                Row(Modifier.padding(horizontal = d.pad, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     RoundButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back") { vm.closeDetail() }
+                    Text(if (item.kind == Kind.COLLECTION) "PLAYLIST" else item.kind.name,
+                        Modifier.padding(start = 16.dp), color = Dim, fontSize = 12.sp,
+                        letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold)
                 }
             }
             item {
                 Column(Modifier.fillMaxWidth().padding(horizontal = d.pad, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    val artShape = if (item.round) CircleShape else RoundedCornerShape(28.dp)
-                    Art(item.image, Modifier.size(if (d.tv) 190.dp else 224.dp).shadow(24.dp, artShape), artShape)
+                    val artShape = if (item.round) CircleShape else RoundedCornerShape(18.dp)
+                    Box(Modifier.fillMaxWidth().waves(LocalColors.current.accent, .18f), contentAlignment = Alignment.Center) {
+                        Art(item.image, Modifier.size(if (d.tv) 190.dp else 202.dp).shadow(20.dp, artShape), artShape, item.title)
+                    }
                     Spacer(Modifier.height(18.dp))
                     Text(
-                        item.title, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp, lineHeight = 30.sp,
+                        item.title, fontFamily = DisplayFace, fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp, lineHeight = 30.sp,
                         textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(item.subtitle, fontSize = 14.sp, color = Dim, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(18.dp))
-                    Pill("Play", Icons.Rounded.PlayArrow, Modifier.initialFocus(focus), primary = true) {
+                    Pill(s.data?.takeIf { it.isNotEmpty() }?.let { if (it.size == 1) "Play 1 song" else "Play ${it.size} songs" } ?: "Play", Icons.Rounded.PlayArrow, Modifier.initialFocus(focus), primary = true) {
                         vm.playContext(item, s.data.orEmpty(), null)
                     }
                 }
@@ -403,7 +434,6 @@ fun SettingsScreen(vm: MainViewModel, pad: PaddingValues, onClose: (() -> Unit)?
     val ctx = LocalContext.current
     val status by PlayerEngine.status.collectAsState()
     val clipboard = LocalClipboardManager.current
-    val cookieTail = Session.current()?.takeLast(4).orEmpty()
     val quality = vm.quality
     // Ask Spotify's page what quality choices this account has, once the player runs.
     LaunchedEffect(status.phase) { if (status.phase == Phase.READY && !vm.quality.asked) vm.loadQuality() }
@@ -413,6 +443,7 @@ fun SettingsScreen(vm: MainViewModel, pad: PaddingValues, onClose: (() -> Unit)?
                 if (onClose != null) RoundButton(Icons.Rounded.Close, "Close", onClick = onClose)
             }
         }
+        if (!d.tv) item { DiscordSettings(vm) }
         item {
             Group("Playback") {
                 SettingRow(
@@ -472,7 +503,7 @@ fun SettingsScreen(vm: MainViewModel, pad: PaddingValues, onClose: (() -> Unit)?
                 )
                 SettingRow(
                     Color(0xFFB4B4BE), Icons.Rounded.ContentCopy, "Copy details",
-                    "What the player did, to send along when something doesn't work. No login data.",
+                    "Copy a diagnostic report without login data.",
                     onClick = {
                         clipboard.setText(AnnotatedString(PlayerEngine.report()))
                         vm.showToast("Details copied")
@@ -508,8 +539,8 @@ fun SettingsScreen(vm: MainViewModel, pad: PaddingValues, onClose: (() -> Unit)?
         item {
             Group("Account") {
                 SettingRow(
-                    Color(0xFFB4B4BE), Icons.Rounded.Cookie, "Session cookie",
-                    "sp_dc ••••$cookieTail · stored on this device only", onClick = null,
+                    Color(0xFFB4B4BE), Icons.Rounded.Link, "Spotify",
+                    "Signed in on this device", onClick = null,
                 )
                 SettingRow(Color(0xFFFF7B7B), Icons.AutoMirrored.Rounded.Logout, "Log out", null, onClick = { vm.logout() }, danger = true)
             }
@@ -528,10 +559,10 @@ private fun Group(label: String, content: @Composable ColumnScope.() -> Unit) {
     val d = LocalDims.current
     Column(Modifier.padding(bottom = 18.dp)) {
         Text(
-            label, Modifier.padding(start = d.pad + 4.dp, bottom = 8.dp, top = 8.dp),
-            color = Dim, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            label, Modifier.padding(start = d.pad + 2.dp, bottom = 9.dp, top = 4.dp),
+            color = Color.White, fontFamily = DisplayFace, fontSize = 19.sp, letterSpacing = (-.4).sp, fontWeight = FontWeight.Bold,
         )
-        Column(Modifier.padding(horizontal = d.pad).fillMaxWidth().panel(RoundedCornerShape(28.dp)).padding(vertical = 4.dp), content = content)
+        Column(Modifier.padding(horizontal = d.pad).fillMaxWidth().panel(RoundedCornerShape(20.dp)).padding(vertical = 4.dp), content = content)
     }
 }
 
@@ -554,13 +585,13 @@ private fun SettingRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // A tinted round badge: the row's color at low strength behind an icon in that color.
-        Box(Modifier.size(38.dp).clip(CircleShape).background(color.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(color.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
             Icon(icon, null, tint = color, modifier = Modifier.size(20.dp))
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (danger) Color(0xFFFF7B7B) else Color.White)
-            if (sub != null) Text(sub, fontSize = 12.5.sp, color = Color.White.copy(alpha = 0.55f))
+            if (sub != null) Text(sub, fontSize = 13.sp, lineHeight = 17.sp, color = Dim)
         }
         trailing()
     }

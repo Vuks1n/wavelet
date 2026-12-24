@@ -1,50 +1,64 @@
 name: Release
 
-# Runs only when started by hand: Actions > Release > Run workflow.
-# Builds the APK and publishes it as a beta (pre-release) with .github/release-notes.md as its text.
+# Manual only. Review the signed APK and notes before publishing the stable draft.
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Tag for the release, for example v0.5.0-beta
+        description: Stable version from app/build.gradle.kts, prefixed with v
         required: true
+        type: string
 
 permissions:
   contents: write
 
 jobs:
   release:
+    if: github.repository == 'Vuks1n/wavelet' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
-      - name: Signing key
+      - name: Validate stable tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          v=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$TAG" == "v$v" ]]
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+      - name: Build release
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          ./gradlew assembleRelease --no-daemon --stacktrace
+      - name: Sign and verify upgrade identity
         env:
           KEY: ${{ secrets.DEBUG_KEYSTORE }}
         run: |
-          # The same debug key as earlier builds, so the APK installs over them.
-          mkdir -p ~/.android
-          if [ -z "$KEY" ]; then echo "The DEBUG_KEYSTORE secret is missing"; exit 1; fi
-          echo "$KEY" | base64 -d > ~/.android/debug.keystore
-          sha256sum ~/.android/debug.keystore
-
-      - name: Build
-        run: |
-          echo "sdk.dir=$ANDROID_HOME" > local.properties
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
-
-      - name: Publish
+          set -euo pipefail
+          umask 077
+          test -n "$KEY"
+          key="$RUNNER_TEMP/wavelet.keystore"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEY" | base64 -d > "$key"
+          unset KEY
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          # The original 0.5 signing identity is required for in-place upgrades.
+          "$signer" sign --ks "$key" --ks-pass pass:android --key-pass pass:android \
+            --out Wavelet.apk app/build/outputs/apk/release/app-release.apk
+          "$signer" verify --verbose --print-certs Wavelet.apk > "$RUNNER_TEMP/wavelet-certificate"
+          grep -Fxq 'Signer #1 certificate SHA-256 digest: 9c2b4e3dca9b04dbf85eeeaf6d74aef4e76635c19d246c34e7b817ba1ee1e82e' "$RUNNER_TEMP/wavelet-certificate"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -p 4 Wavelet.apk
+          sha256sum Wavelet.apk > SHA256SUMS.txt
+      - name: Stage stable release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
         run: |
-          v=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
-          cp app/build/outputs/apk/debug/app-debug.apk "wavelet-$v-beta.apk"
-          gh release create "$TAG" "wavelet-$v-beta.apk" --target "$GITHUB_SHA" --prerelease \
-            --title "Wavelet $v (beta)" --notes-file .github/release-notes.md
+          gh release create "v$VERSION" Wavelet.apk SHA256SUMS.txt --draft --target "$GITHUB_SHA" \
+            --title "Wavelet $VERSION" --notes-file .github/release-notes.md

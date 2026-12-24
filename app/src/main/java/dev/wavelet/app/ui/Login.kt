@@ -1,12 +1,14 @@
 package dev.wavelet.app.ui
 
 import android.net.Uri
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.layout.widthIn
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,11 +23,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -47,11 +47,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -60,7 +58,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.wavelet.app.Session
@@ -72,120 +69,91 @@ import dev.wavelet.app.web.PlayerEngine
 import kotlinx.coroutines.delay
 
 @Composable
-fun Logo(size: Dp) {
+private fun LoginButton(text: String, onClick: () -> Unit) {
     Box(
-        Modifier.size(size).clip(RoundedCornerShape(size * 0.3f)).background(
-            Brush.sweepGradient(listOf(Color(0xFF8B7BFF), Color(0xFFFF7AB6), Color(0xFFFFB36B), Color(0xFF6BE3FF), Color(0xFF8B7BFF))),
-        ),
-    )
-}
-
-@Composable
-private fun WhiteButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(50)
-    Box(
-        modifier.fillMaxWidth().height(52.dp).focusRing(shape, 1.03f).clip(shape).background(Color.White).clickable(onClick = onClick),
+        Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(18.dp))
+            .background(LocalColors.current.accent).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Text(text, color = Color(0xFF111111), fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+    ) { Text(text, color = OnAccent, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
 }
-
-/** Slowly scrolling wall of colored tiles behind the login card. */
-@Composable
-private fun Collage() {
-    val t = rememberInfiniteTransition(label = "collage")
-    val y by t.animateFloat(0f, 1f, infiniteRepeatable(tween(40_000, easing = LinearEasing)), label = "scroll")
-    Row(
-        Modifier.fillMaxSize().graphicsLayer {
-            rotationZ = -14f
-            scaleX = 1.5f
-            scaleY = 1.5f
-        },
-        horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
-    ) {
-        repeat(4) { col ->
-            Column(
-                Modifier.wrapContentHeight(Alignment.Top, unbounded = true).graphicsLayer {
-                    translationY = (if (col % 2 == 0) -y else y - 1f) * 900f
-                },
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                repeat(12) { k ->
-                    val h = ((col * 47 + k * 83) % 360).toFloat()
-                    Box(
-                        Modifier.requiredSize(120.dp).clip(RoundedCornerShape(24.dp)).background(
-                            Brush.linearGradient(listOf(Color.hsl(h, 0.8f, 0.6f), Color.hsl((h + 60f) % 360f, 0.8f, 0.35f))),
-                        ),
-                    )
-                }
-            }
-        }
-    }
-}
-
-// ---------------- Phone ----------------
 
 @Composable
 fun PhoneLoginScreen(vm: MainViewModel) {
     val c = LocalColors.current
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    val short = config.screenHeightDp < 600
+    val discSpace = if (short) 148.dp else minOf(config.screenWidthDp.dp, (config.screenHeightDp.dp - 390.dp).coerceIn(195.dp, 420.dp))
     var paste by remember { mutableStateOf(false) }
     var value by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    BackHandler(enabled = paste) { paste = false; value = ""; error = null }
     Box(Modifier.fillMaxSize()) {
         AppBackground()
-        Collage()
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.1f), Color.Black.copy(alpha = 0.85f)))))
         Column(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(14.dp)
-                .fillMaxWidth()
-                .panel(RoundedCornerShape(32.dp), high = true)
-                .padding(24.dp),
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()
+                .verticalScroll(rememberScrollState()).padding(vertical = if (short) 8.dp else 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Logo(56.dp)
-            Spacer(Modifier.height(14.dp))
-            Text("Music, minus the clutter", fontSize = 27.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "Log in with your Spotify account. Wavelet plays everything through the official web player, out of sight.",
-                fontSize = 14.sp, color = Dim, textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(20.dp))
-            WhiteButton("Log in") { vm.webLogin = true }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                if (paste) "Hide" else "Paste an sp_dc cookie instead",
-                Modifier.clip(RoundedCornerShape(50)).clickable { paste = !paste }.padding(10.dp),
-                color = c.accent, fontSize = 14.sp, fontWeight = FontWeight.Medium,
-            )
-            if (paste) {
-                BasicTextField(
-                    value = value,
-                    onValueChange = {
-                        value = it
-                        error = null
-                    },
-                    singleLine = true,
-                    textStyle = TextStyle(color = Color.White, fontSize = 14.sp, fontFamily = FontFamily.Monospace),
-                    cursorBrush = SolidColor(c.accent),
-                    modifier = Modifier.fillMaxWidth().panel(RoundedCornerShape(14.dp)).padding(14.dp),
-                    decorationBox = { inner ->
-                        Box {
-                            if (value.isEmpty()) Text("AQBx7…", color = Faint, fontSize = 14.sp)
-                            inner()
-                        }
-                    },
-                )
-                if (error != null) {
-                    Text(error.orEmpty(), Modifier.fillMaxWidth().padding(top = 6.dp), color = Color(0xFFFF8A8A), fontSize = 12.5.sp)
+            Wordmark()
+            Box(
+                Modifier.fillMaxWidth().height(discSpace).clipToBounds()
+                    .waves(c.accent, .62f),
+                contentAlignment = Alignment.Center,
+            ) {
+                Record(Modifier.fillMaxHeight(.72f).aspectRatio(1f))
+                Box(Modifier.size(discSpace * .178f).clip(CircleShape).background(Bg), contentAlignment = Alignment.Center) {
+                    Logo(discSpace * .127f)
                 }
-                Spacer(Modifier.height(8.dp))
-                WhiteButton("Continue") {
-                    if (Session.valid(value)) Session.applySpDc(value)
-                    else error = "That doesn't look like an sp_dc value. It's usually over 100 characters."
+            }
+            Column(
+                Modifier.widthIn(max = 480.dp).padding(horizontal = 26.dp).fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("Your music,\nyour way.", fontFamily = DisplayFace, fontSize = if (short) 29.sp else 43.sp, lineHeight = if (short) 31.sp else 43.sp,
+                    fontWeight = FontWeight.Bold, letterSpacing = (-2).sp, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(14.dp))
+                Text("Bring your Spotify library to Wavelet. Listen on your phone or play on TV.",
+                    fontSize = 15.sp, lineHeight = 21.sp, color = Dim, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(if (short) 14.dp else 28.dp))
+                LoginButton("Continue with Spotify") { vm.webLogin = true }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    if (paste) "Hide other options" else "Other sign-in options",
+                    Modifier.clip(RoundedCornerShape(50)).clickable {
+                        if (paste) { value = ""; error = null }
+                        paste = !paste
+                    }.padding(14.dp),
+                    color = Dim, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                )
+                if (paste) {
+                    Text("Use your own session cookie. Keep it private.", fontSize = 13.sp, color = Dim)
+                    Spacer(Modifier.height(10.dp))
+                    BasicTextField(
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        value = value,
+                        onValueChange = {
+                            value = it
+                            error = null
+                        },
+                        singleLine = true,
+                        textStyle = TextStyle(color = Color.White, fontSize = 14.sp, fontFamily = FontFamily.Monospace),
+                        cursorBrush = SolidColor(c.accent),
+                        modifier = Modifier.fillMaxWidth().panel(RoundedCornerShape(14.dp)).padding(14.dp),
+                        decorationBox = { inner ->
+                            Box {
+                                if (value.isEmpty()) Text("sp_dc", color = Faint, fontSize = 14.sp)
+                                inner()
+                            }
+                        },
+                    )
+                    if (error != null) {
+                        Text(error.orEmpty(), Modifier.fillMaxWidth().padding(top = 6.dp), color = Color(0xFFFF8A8A), fontSize = 12.5.sp)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    LoginButton("Continue") {
+                        if (Session.valid(value)) Session.applySpDc(value)
+                        else error = "That doesn't look like an sp_dc value. It's usually over 100 characters."
+                    }
                 }
             }
         }
@@ -214,13 +182,9 @@ fun TvLoginScreen(vm: MainViewModel) {
         AppBackground()
         Row(Modifier.fillMaxSize().padding(horizontal = 72.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Logo(40.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Text("Wavelet", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-                }
+                Wordmark()
                 Spacer(Modifier.height(24.dp))
-                Text("Log in with\nyour phone", fontSize = 52.sp, fontWeight = FontWeight.Bold, lineHeight = 56.sp)
+                Text("Log in with\nyour phone", fontFamily = DisplayFace, fontSize = 49.sp, letterSpacing = (-2).sp, fontWeight = FontWeight.Bold, lineHeight = 56.sp)
                 Spacer(Modifier.height(20.dp))
                 Step(1, "Open Wavelet on your phone")
                 Step(2, "Go to Settings › Log in a TV and scan this code")
@@ -229,13 +193,13 @@ fun TvLoginScreen(vm: MainViewModel) {
                 Pill("Log in on this TV instead", Icons.Rounded.Lock, Modifier.initialFocus(focus)) { vm.webLogin = true }
                 Spacer(Modifier.height(18.dp))
                 Text(
-                    "Or skip the login: play a song on your phone, open it, and tap Play on TV.",
+                    "You can also choose Play on TV from the player on your phone.",
                     fontSize = 16.sp, color = Dim,
                 )
             }
             Spacer(Modifier.width(56.dp))
             Column(
-                Modifier.width(380.dp).panel(RoundedCornerShape(32.dp), high = true).padding(28.dp),
+                Modifier.width(380.dp).panel(RoundedCornerShape(24.dp), high = true).waves(LocalColors.current.accent, .09f).padding(28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (qr != null) {

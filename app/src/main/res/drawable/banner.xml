@@ -1,12 +1,30 @@
-<!-- Android TV home screen banner (320x180). Solid colors only for Android 6 compatibility. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="320dp" android:height="180dp" android:viewportWidth="320" android:viewportHeight="180">
-    <path android:fillColor="#120D24" android:pathData="M0,0h320v180h-320z"/>
-    <path android:fillColor="#2A1F5C" android:pathData="M250,-40a110,110 0,1 1,0 220a110,110 0,1 1,0 -220z"/>
-    <path android:fillColor="#4A1E46" android:pathData="M-20,120a80,80 0,1 1,0 160a80,80 0,1 1,0 -160z"/>
-    <path android:fillColor="#B9A8FF" android:pathData="M112,78h12v24h-12z"/>
-    <path android:fillColor="#FF7AB6" android:pathData="M132,62h12v56h-12z"/>
-    <path android:fillColor="#FFB36B" android:pathData="M152,50h12v80h-12z"/>
-    <path android:fillColor="#6BE3FF" android:pathData="M172,66h12v48h-12z"/>
-    <path android:fillColor="#B9A8FF" android:pathData="M192,80h12v20h-12z"/>
+    android:width="320dp" android:height="180dp"
+    android:viewportWidth="320" android:viewportHeight="180">
+    <path android:fillColor="#0B1017" android:pathData="M0,0h320v180H0z"/>
+    <path android:strokeWidth="0.8" android:strokeColor="#274645" android:pathData="M-20,42 C80,-140 225,365 355,35"/>
+    <path android:strokeWidth="0.8" android:strokeColor="#274645" android:pathData="M-20,47 C80,-136 225,362 355,39"/>
+    <path android:strokeWidth="0.8" android:strokeColor="#274645" android:pathData="M-20,52 C80,-132 225,359 355,43"/>
+    <path android:strokeWidth="0.8" android:strokeColor="#274645" android:pathData="M-20,57 C80,-128 225,356 355,47"/>
+    <path android:strokeWidth="0.8" android:strokeColor="#274645" android:pathData="M-20,62 C80,-124 225,353 355,51"/>
+    <path android:strokeWidth="0.8" android:strokeColor="#274645" android:pathData="M-20,67 C80,-120 225,350 355,55"/>
+    <path android:strokeWidth="0.8" android:strokeColor="#274645" android:pathData="M-20,72 C80,-116 225,347 355,59"/>
+    <path android:strokeWidth="0.8" android:strokeColor="#274645" android:pathData="M-20,77 C80,-112 225,344 355,63"/>
+    <path android:strokeWidth="0.8" android:strokeColor="#274645" android:pathData="M-20,82 C80,-108 225,341 355,67"/>
+    <path android:strokeWidth="0.8" android:strokeColor="#274645" android:pathData="M-20,87 C80,-104 225,338 355,71"/>
+    <path android:strokeWidth="0.8" android:strokeColor="#274645" android:pathData="M-20,92 C80,-100 225,335 355,75"/>
+    <path android:strokeWidth="0.8" android:strokeColor="#274645" android:pathData="M-20,97 C80,-96 225,332 355,79"/>
+    <path android:strokeWidth="0.8" android:strokeColor="#274645" android:pathData="M-20,102 C80,-92 225,329 355,83"/>
+    <path android:strokeWidth="0.8" android:strokeColor="#274645" android:pathData="M-20,107 C80,-88 225,326 355,87"/>
+    <path android:strokeWidth="0.8" android:strokeColor="#274645" android:pathData="M-20,112 C80,-84 225,323 355,91"/>
+    <path android:strokeWidth="0.8" android:strokeColor="#274645" android:pathData="M-20,117 C80,-80 225,320 355,95"/>
+    <path android:strokeWidth="0.8" android:strokeColor="#274645" android:pathData="M-20,122 C80,-76 225,317 355,99"/>
+    <path android:strokeWidth="0.8" android:strokeColor="#274645" android:pathData="M-20,127 C80,-72 225,314 355,103"/>
+    <path android:strokeWidth="0.8" android:strokeColor="#274645" android:pathData="M-20,132 C80,-68 225,311 355,107"/>
+    <path android:strokeWidth="0.8" android:strokeColor="#274645" android:pathData="M-20,137 C80,-64 225,308 355,111"/>
+    <group android:scaleX="1.34" android:scaleY="1.34" android:translateX="91" android:translateY="26">
+    <path android:fillColor="#C7FF56" android:pathData="M9 35 C6 25 21 21 24 31 L33 61 Q34 64 36 59 L43 37 Q45 30 51 30 Q57 30 59 37 L66 58 Q68 64 70 58 L80 23 C83 13 98 18 95 28 L82 67 C78 80 61 81 56 68 L51 53 L46 68 C41 81 24 81 20 68 Z"/>
+    <path android:fillColor="#82F3A9" android:pathData="M36 59 L43 37 Q45 30 51 30 Q57 30 59 37 L66 58 Q68 64 70 58 L80 23 C83 13 98 18 95 28 L82 67 C78 80 61 81 56 68 L51 53 L46 68 C43 76 35 79 28 76 Q32 73 36 59 Z"/>
+    <path android:fillColor="#55E8E3" android:pathData="M70 58 L80 23 C83 13 98 18 95 28 L82 67 C79 76 71 79 64 76 Q67 72 70 58 Z"/>
+    </group>
 </vector>

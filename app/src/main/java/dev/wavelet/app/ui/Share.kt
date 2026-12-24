@@ -9,6 +9,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -203,14 +206,18 @@ fun ShareSheet(vm: MainViewModel) {
         Column(
             Modifier
                 .navigationBarsPadding().padding(12.dp).fillMaxWidth()
-                .panel(RoundedCornerShape(32.dp), high = true)
+                .panel(RoundedCornerShape(24.dp), high = true)
                 .clickable(remember { MutableInteractionSource() }, null) { }
-                .padding(22.dp),
+                .verticalScroll(rememberScrollState()).padding(20.dp),
         ) {
-            Text("Play on TV", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Play on TV", Modifier.weight(1f), fontFamily = DisplayFace, fontSize = 25.sp,
+                    fontWeight = FontWeight.Bold, letterSpacing = (-.7).sp)
+                RoundButton(Icons.Rounded.Close, "Close") { vm.showShare = false }
+            }
             Spacer(Modifier.height(4.dp))
             Text(
-                "This phone plays, the TV gets the sound and shows the song. The TV needs Wavelet open, no login.",
+                "Open Wavelet on your TV and connect both devices to the same Wi-Fi.",
                 fontSize = 14.sp, color = Dim,
             )
             Spacer(Modifier.height(18.dp))

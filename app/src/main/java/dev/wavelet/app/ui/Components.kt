@@ -1,9 +1,6 @@
 package dev.wavelet.app.ui
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -34,8 +31,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
@@ -54,7 +49,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.material.icons.rounded.ArrowOutward
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -88,15 +84,14 @@ fun greeting(name: String?): String {
 }
 
 @Composable
-fun Art(url: String?, modifier: Modifier, shape: Shape = RoundedCornerShape(12.dp)) {
+fun Art(url: String?, modifier: Modifier, shape: Shape = RoundedCornerShape(12.dp), label: String = "") {
     val c = LocalColors.current
     Box(
         modifier.clip(shape).background(Brush.linearGradient(listOf(c.b1.copy(alpha = 0.9f), c.b2.copy(alpha = 0.9f)))),
         contentAlignment = Alignment.Center,
     ) {
-        if (url.isNullOrEmpty()) {
-            Icon(Icons.Rounded.MusicNote, null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.fillMaxSize(0.35f))
-        } else {
+        Sleeve(label, label == MainViewModel.LIKED.title, Modifier.fillMaxSize())
+        if (!url.isNullOrEmpty()) {
             AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
     }
@@ -107,8 +102,8 @@ fun ScreenTitle(text: String, trailing: (@Composable () -> Unit)? = null) {
     val d = LocalDims.current
     Row(Modifier.fillMaxWidth().padding(horizontal = d.pad, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
-            text, Modifier.weight(1f), fontSize = d.big, fontWeight = FontWeight.ExtraBold,
-            letterSpacing = (-0.6).sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            text, Modifier.weight(1f), fontFamily = DisplayFace, fontSize = d.big, fontWeight = FontWeight.Bold,
+            letterSpacing = (-1.35).sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         trailing?.invoke()
     }
@@ -118,8 +113,8 @@ fun ScreenTitle(text: String, trailing: (@Composable () -> Unit)? = null) {
 fun SectionTitle(text: String, action: String? = null, onAction: () -> Unit = {}) {
     val d = LocalDims.current
     val c = LocalColors.current
-    Row(Modifier.fillMaxWidth().padding(start = d.pad, end = d.pad - 8.dp, top = 22.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, Modifier.weight(1f), fontSize = d.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Row(Modifier.fillMaxWidth().padding(start = d.pad, end = d.pad - 8.dp, top = 18.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, Modifier.weight(1f), fontSize = d.title, fontFamily = DisplayFace, letterSpacing = (-.75).sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (action != null) {
             val shape = RoundedCornerShape(50)
             Text(
@@ -136,7 +131,7 @@ fun SectionTitle(text: String, action: String? = null, onAction: () -> Unit = {}
 fun RoundButton(
     icon: ImageVector,
     desc: String,
-    size: Dp = 44.dp,
+    size: Dp = 48.dp,
     tint: Color = Color.White,
     strong: Boolean = false,
     modifier: Modifier = Modifier,
@@ -178,14 +173,14 @@ fun Pill(text: String, icon: ImageVector?, modifier: Modifier = Modifier, primar
 @Composable
 fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
     val c = LocalColors.current
-    val shape = RoundedCornerShape(50)
+    val shape = RoundedCornerShape(13.dp)
     Text(
         text,
         Modifier
             .focusRing(shape)
             .then(if (selected) Modifier.clip(shape).background(c.accent) else Modifier.panel(shape, high = true))
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 11.dp),
         color = if (selected) OnAccent else Color.White,
         fontSize = 13.sp,
         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
@@ -193,11 +188,11 @@ fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-fun CoverCard(item: Item, onClick: () -> Unit) {
+fun CoverCard(item: Item, modifier: Modifier = Modifier.width(LocalDims.current.card), onClick: () -> Unit) {
     val d = LocalDims.current
     val shape = RoundedCornerShape(d.radius)
-    Column(Modifier.width(d.card).focusRing(shape).clip(shape).clickable(onClick = onClick).padding(4.dp)) {
-        Art(item.image, Modifier.fillMaxWidth().aspectRatio(1f), if (item.round) CircleShape else RoundedCornerShape(d.radius - 2.dp))
+    Column(modifier.focusRing(shape).clip(shape).clickable(onClick = onClick).padding(4.dp)) {
+        Art(item.image, Modifier.fillMaxWidth().aspectRatio(1f), if (item.round) CircleShape else RoundedCornerShape(d.radius - 2.dp), item.title)
         Spacer(Modifier.height(9.dp))
         Text(item.title, fontSize = d.body, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(item.subtitle, fontSize = d.small, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -233,7 +228,7 @@ fun ItemRow(
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (leading != null) leading() else Art(item.image, Modifier.size(d.row), if (item.round) CircleShape else RoundedCornerShape(14.dp))
+        if (leading != null) leading() else Art(item.image, Modifier.size(d.row), if (item.round) CircleShape else RoundedCornerShape(11.dp), item.title)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -242,6 +237,7 @@ fun ItemRow(
             )
             Text(item.subtitle, color = Dim, fontSize = d.small * 1.04f, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        if (active) Icon(Icons.Rounded.GraphicEq, "Current song", tint = c.accent)
         trailing?.invoke()
     }
 }
@@ -261,14 +257,14 @@ fun QuickGrid(list: List<Item>, columns: Int, onClick: (Item) -> Unit) {
 
 @Composable
 fun QuickTile(item: Item, modifier: Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(15.dp)
     Row(
-        modifier.height(60.dp).focusRing(shape, 1.04f).panel(shape).clickable(onClick = onClick).padding(6.dp),
+        modifier.height(62.dp).focusRing(shape, 1.04f).panel(shape).clickable(onClick = onClick).padding(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Art(item.image, Modifier.size(48.dp), RoundedCornerShape(14.dp))
+        Art(item.image, Modifier.size(48.dp), if (item.round) CircleShape else RoundedCornerShape(10.dp), item.title)
         Text(
-            item.title, Modifier.padding(horizontal = 10.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            item.title, Modifier.padding(horizontal = 8.dp), fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold,
             maxLines = 2, overflow = TextOverflow.Ellipsis,
         )
     }
@@ -289,46 +285,16 @@ fun MoodGrid(list: List<Category>, columns: Int, onClick: (Category) -> Unit) {
 
 @Composable
 fun MoodTile(cat: Category, modifier: Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(18.dp)
     val hue = cat.name.hashCode().mod(360).toFloat()
-    val fill = Brush.linearGradient(listOf(Color.hsl(hue, 0.55f, 0.42f), Color.hsl((hue + 40f) % 360f, 0.6f, 0.26f)))
-    Box(modifier.height(88.dp).focusRing(shape, 1.04f).clip(shape).background(fill).clickable(onClick = onClick)) {
-        Text(cat.name, Modifier.padding(14.dp).fillMaxWidth(0.7f), fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 2)
-        Art(
-            cat.image,
-            Modifier.align(Alignment.BottomEnd).offset(x = 14.dp, y = 14.dp).size(62.dp).graphicsLayer { rotationZ = 24f },
-            RoundedCornerShape(12.dp),
-        )
-    }
-}
-
-@Composable
-fun Hero(item: Item, label: String, onClick: () -> Unit) {
-    val d = LocalDims.current
-    val shape = RoundedCornerShape(32.dp)
-    Box(
-        Modifier
-            .padding(horizontal = d.pad, vertical = 8.dp)
-            .fillMaxWidth()
-            .height(if (d.tv) 260.dp else 230.dp)
-            .focusRing(shape, 1.02f)
-            .clip(shape)
-            .clickable(onClick = onClick),
-    ) {
-        Art(item.image, Modifier.fillMaxSize(), RectangleShape)
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)))))
-        Text(
-            label,
-            Modifier.align(Alignment.TopStart).padding(16.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 12.dp, vertical = 6.dp),
-            fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-        )
-        Column(Modifier.align(Alignment.BottomStart).padding(20.dp).fillMaxWidth(0.75f)) {
-            Text(item.title, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 30.sp)
-            Text(item.subtitle, fontSize = 13.sp, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Box(Modifier.align(Alignment.BottomEnd).padding(18.dp).size(58.dp).clip(CircleShape).background(LocalColors.current.accent), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.PlayArrow, "Play", tint = OnAccent, modifier = Modifier.size(30.dp))
-        }
+    val fill = Brush.linearGradient(listOf(Color.hsl(hue, .45f, .27f), Color.hsl((hue + 36f) % 360f, .6f, .48f)))
+    Box(modifier.height(103.dp).focusRing(shape, 1.04f).clip(shape).background(fill)
+        .waves(Color.White, .12f).clickable(onClick = onClick)) {
+        Art(cat.image, Modifier.align(Alignment.BottomEnd).offset(x = 10.dp, y = 16.dp).size(66.dp)
+            .graphicsLayer { rotationZ = -16f }, RoundedCornerShape(11.dp), cat.name)
+        Text(cat.name, Modifier.padding(14.dp).fillMaxWidth(.77f), fontFamily = DisplayFace, lineHeight = 19.sp,
+            fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Icon(Icons.Rounded.ArrowOutward, null, Modifier.align(Alignment.BottomStart).padding(13.dp).size(17.dp), tint = Dim)
     }
 }
 

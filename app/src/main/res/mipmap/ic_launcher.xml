@@ -1,9 +1,10 @@
-<!-- Launcher icon for Android 6/7 (no adaptive icons). Solid colors only: Android 6 vectors can't do gradients. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="48dp" android:height="48dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#120D24" android:pathData="M30,6h48a24,24 0,0 1,24 24v48a24,24 0,0 1,-24 24h-48a24,24 0,0 1,-24 -24v-48a24,24 0,0 1,24 -24z"/>
-    <path android:fillColor="#B9A8FF" android:pathData="M33,46h7v16h-7z"/>
-    <path android:fillColor="#FF7AB6" android:pathData="M44,36h7v36h-7z"/>
-    <path android:fillColor="#FFB36B" android:pathData="M55,30h7v48h-7z"/>
-    <path android:fillColor="#6BE3FF" android:pathData="M66,40h7v28h-7z"/>
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="100" android:viewportHeight="100">
+    <path android:fillColor="#0B1017" android:pathData="M26 0 H74 Q100 0 100 26 V74 Q100 100 74 100 H26 Q0 100 0 74 V26 Q0 0 26 0 Z"/>
+    <group android:scaleX="0.8" android:scaleY="0.8" android:translateX="9" android:translateY="12">
+    <path android:fillColor="#C7FF56" android:pathData="M9 35 C6 25 21 21 24 31 L33 61 Q34 64 36 59 L43 37 Q45 30 51 30 Q57 30 59 37 L66 58 Q68 64 70 58 L80 23 C83 13 98 18 95 28 L82 67 C78 80 61 81 56 68 L51 53 L46 68 C41 81 24 81 20 68 Z"/>
+    <path android:fillColor="#82F3A9" android:pathData="M36 59 L43 37 Q45 30 51 30 Q57 30 59 37 L66 58 Q68 64 70 58 L80 23 C83 13 98 18 95 28 L82 67 C78 80 61 81 56 68 L51 53 L46 68 C43 76 35 79 28 76 Q32 73 36 59 Z"/>
+    <path android:fillColor="#55E8E3" android:pathData="M70 58 L80 23 C83 13 98 18 95 28 L82 67 C79 76 71 79 64 76 Q67 72 70 58 Z"/>
+    </group>
 </vector>

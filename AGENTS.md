@@ -14,11 +14,16 @@ It is for personal sideloading only. It is not on the Play Store and is not affi
 
 ## Status
 
-- The owner builds the APK in a GitHub Codespace (below). Don't add CI that builds on push.
-  `.github/workflows/release.yml` only runs when started by hand (Actions > Release > Run workflow,
-  with a tag such as `v0.5.0-beta`): it builds `assembleDebug`, signs it with the debug key kept in
-  the `DEBUG_KEYSTORE` secret (so it installs over earlier builds) and publishes a pre-release with
-  `.github/release-notes.md` as its text. Update that file before each release. The app is in beta.
+- **1.0.0** is the first stable release. Keep builds off push. The manual Release workflow takes the
+  stable tag, builds assembleRelease, restores the existing signing identity only for signing,
+  checks it against the beta certificate and creates a draft. Review the APK and publish as stable.
+  Keep .github/release-notes.md in sync. Never expose the signing key.
+- The direct Discord switch in Settings starts off. LarpProvider.kt checks Binder UID and the
+  signed LARP RPC package, then gives it current metadata only. Never return credentials or audio.
+  Both official signers must match the pins. Android playback detection remains available to
+  earlier apps independently of this switch.
+- Run ./gradlew testReleaseUnitTest assembleRelease. ScreenTest covers phone, compact, landscape
+  and TV layouts with synthetic data. LarpLinkTest checks the metadata and privacy rules.
 - The data calls of `assets/wavelet.js` (`home`, `search`...) were tested against the live Spotify
   web player in a desktop browser (see "Testing wavelet.js").
 - **0.2.0 rewrote login, the relay and the play sequence** (`web/Relay.kt`, `web/PlayerEngine.kt`, most
@@ -84,7 +89,7 @@ It is for personal sideloading only. It is not on the Play Store and is not affi
   **Compiled only. Nothing of it has run on a device**: not the recording of the app's own sound on
   the phone, not the finding of the TV, not the playing on the TV. Expect the first report to need
   a fix; "Copy details" on either side has `share:` lines.
-- No automated tests in the Gradle build. `tests/page-script` is run by hand (see "Testing wavelet.js").
+- `tests/page-script` is run by hand (see "Testing wavelet.js").
 
 ## Build it (GitHub Codespaces or any Linux)
 
@@ -134,22 +139,11 @@ Don't upgrade these unless a build error forces it.
   TV: QR code (see below), or the login page on the TV. A login with the page counts once the web
   player itself says somebody is logged in; a pasted or QR cookie counts at once and is checked
   when the player loads (see "Login").
-- Look (since 0.4.0, from the owner's reference screenshots): a black page (`Bg`) with two soft,
-  still glows (`AppBackground`), lime by default and in the album's colors when Dynamic color is on.
-  One accent, lime (`Lime`) by default and a bright tone of the cover's main color when Dynamic color
-  is on, near-white for a cover without color (the owner expects the buttons to change with the song, not only the glow): it fills every main
-  action (round play buttons, the main pill button, the selected chip, the current place in the bar),
-  switches and progress, always with dark content on it (`OnAccent`). Two surfaces (`Modifier.panel`): a frosted card, a faint white
-  sheet that lets the glow through, for things that scroll with the page; and solid dark grey with a
-  hairline (`high = true`) for controls and anything floating over content. Big corners: 28 to 32 dp on
-  cards and covers, full pills for buttons, fields and bars. Heavy headings.
-  Phone: two floating pills at the bottom, over a fade to black. The bar of places has round icons, and
-  the current one is a pill in the accent that also shows its name. Above it the mini player, with the cover as a disc inside a
-  progress ring. Now playing is black, lit from above by a glow in the song's color.
-  `design/look-0.4/index.html` is the sketch this was built from (phone Home and Now playing).
-  `design/preview/` is the older "liquid glass" prototype: its screens and flows still match, its
-  look does not. Don't bring back the drifting blobs (they cost battery) or see-through floating bars
-  (the owner sent a screenshot of the list showing through them).
+- The 1.0 look uses ink surfaces, bright lime and mint, album-based colors, Space Grotesk headings,
+  DM Sans and the W mark in docs/logo.svg. Identity.kt contains the marks, static curves, vinyl,
+  missing-cover patterns, feature cards and direct companion settings. PhoneShell.kt keeps the
+  collapsible bottom dock with labeled tabs, mini player and adaptive full player. Keep floating
+  controls opaque. The files under design/ are historical studies.
 
 ## How it works
 
@@ -194,7 +188,7 @@ Key files:
 | `ui/Theme.kt` | Colors (`Lime`, `Bg`, `Surface`, `SurfaceHigh`, `Hairline`), phone/TV `Dims`, `Modifier.panel`, `tintedSurface()` (player bars), `Modifier.focusRing` (TV focus), `AppBackground`, colors from album art via Palette |
 | `ui/Components.kt` | Shared building blocks (Art, `RoundButton`, `Pill`, `Chip`, cards, rows, grids, toast, loading/error boxes) |
 | `ui/Screens.kt` | Home, Discover, Library, Search, Detail (playlist/album/artist), Settings (with the Player section). Shared by phone and TV |
-| `ui/PhoneShell.kt` | Phone chrome: floating bar of places (`BottomNav`, four tabs), mini player pill above it, now-playing sheet, overlays. Scrolling a list down slides the bar away and the mini player settles in its place; scrolling up brings it back (`scrollWatch`, `tuck`) |
+| `ui/PhoneShell.kt` | Phone chrome: labeled navigation (`BottomNav`, four tabs), mini player above it, now-playing sheet, overlays. Scrolling a list down slides the bar away and the mini player settles in its place; scrolling up brings it back (`scrollWatch`, `tuck`) |
 | `ui/TvShell.kt` | TV chrome: side rail, bottom player bar. D-pad driven, `focusRing` everywhere |
 
 ### The web player's service registry

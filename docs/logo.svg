@@ -1,8 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 108 108">
-  <title>Wavelet</title>
-  <rect x="6" y="6" width="96" height="96" rx="26" fill="#120D24"/>
-  <rect x="33" y="46" width="7" height="16" rx="3.5" fill="#B9A8FF"/>
-  <rect x="44" y="36" width="7" height="36" rx="3.5" fill="#FF7AB6"/>
-  <rect x="55" y="30" width="7" height="48" rx="3.5" fill="#FFB36B"/>
-  <rect x="66" y="40" width="7" height="28" rx="3.5" fill="#6BE3FF"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 100 100"><title>Wavelet</title><path fill="#0B1017" d="M26 0 H74 Q100 0 100 26 V74 Q100 100 74 100 H26 Q0 100 0 74 V26 Q0 0 26 0 Z"/><g transform="translate(9 12) scale(.8)"><path fill="#C7FF56" d="M9 35 C6 25 21 21 24 31 L33 61 Q34 64 36 59 L43 37 Q45 30 51 30 Q57 30 59 37 L66 58 Q68 64 70 58 L80 23 C83 13 98 18 95 28 L82 67 C78 80 61 81 56 68 L51 53 L46 68 C41 81 24 81 20 68 Z"/><path fill="#82F3A9" d="M36 59 L43 37 Q45 30 51 30 Q57 30 59 37 L66 58 Q68 64 70 58 L80 23 C83 13 98 18 95 28 L82 67 C78 80 61 81 56 68 L51 53 L46 68 C43 76 35 79 28 76 Q32 73 36 59 Z"/><path fill="#55E8E3" d="M70 58 L80 23 C83 13 98 18 95 28 L82 67 C79 76 71 79 64 76 Q67 72 70 58 Z"/></g></svg>

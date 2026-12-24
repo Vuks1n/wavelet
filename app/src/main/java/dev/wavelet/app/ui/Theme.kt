@@ -1,12 +1,7 @@
 package dev.wavelet.app.ui
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -34,7 +29,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
@@ -58,13 +52,13 @@ import kotlin.math.max
  */
 data class AppColors(val accent: Color, val b1: Color, val b2: Color, val b3: Color)
 
-val Lime = Color(0xFFC6F432)
-val DefaultColors = AppColors(Lime, Color(0xFFA9D62C), Color(0xFF3CBE78), Color(0xFF2B8C8C))
+val Lime = Color(0xFFC7FF56)
+val DefaultColors = AppColors(Lime, Color(0xFF98D835), Color(0xFF46D888), Color(0xFF33B3C6))
 
 // The fixed part of the look: a black page, the solid grey of bars and buttons, and a hairline around them.
-val Bg = Color(0xFF060707)
-val Surface = Color(0xFF111213)
-val SurfaceHigh = Color(0xFF1A1C1D)
+val Bg = Color(0xFF090C11)
+val Surface = Color(0xFF11161E)
+val SurfaceHigh = Color(0xFF1B222D)
 val Hairline = Color.White.copy(alpha = 0.10f)
 val LocalColors = compositionLocalOf { DefaultColors }
 
@@ -81,13 +75,13 @@ data class Dims(
     val row: Dp,
 )
 
-val PhoneDims = Dims(false, 144.dp, 20.dp, 24.dp, 32.sp, 20.sp, 14.sp, 12.sp, 54.dp)
+val PhoneDims = Dims(false, 150.dp, 18.dp, 16.dp, 32.sp, 22.sp, 15.sp, 13.sp, 52.dp)
 val TvDims = Dims(true, 168.dp, 36.dp, 26.dp, 34.sp, 22.sp, 16.sp, 13.sp, 56.dp)
 val LocalDims = staticCompositionLocalOf { PhoneDims }
 
-val Dim = Color.White.copy(alpha = 0.62f)
-val Faint = Color.White.copy(alpha = 0.42f)
-val OnAccent = Color(0xFF0C1200)
+val Dim = Color(0xFFB7BFCB)
+val Faint = Color(0xFF929EAE)
+val OnAccent = Color(0xFF0A1308)
 val Green = Color(0xFF5EDC8A)
 val Amber = Color(0xFFFFB340)
 val Pink = Color(0xFFFF6B9A)
@@ -102,7 +96,10 @@ fun WaveletTheme(colors: AppColors, dims: Dims, content: @Composable () -> Unit)
         surface = Surface,
         onSurface = Color.White,
     )
-    MaterialTheme(colorScheme = scheme) {
+    val type = androidx.compose.material3.Typography()
+    MaterialTheme(colorScheme = scheme, typography = androidx.compose.material3.Typography(
+        bodyLarge = type.bodyLarge.copy(fontFamily = BodyFace, letterSpacing = 0.sp),
+    )) {
         CompositionLocalProvider(
             LocalColors provides colors,
             LocalDims provides dims,
@@ -122,7 +119,7 @@ fun rememberAppColors(art: String, enabled: Boolean): AppColors {
             target = DefaultColors
             return@LaunchedEffect
         }
-        val bmp = loadBitmap(ctx, art, 96) ?: return@LaunchedEffect
+        val bmp = loadBitmap(ctx, art, 96) ?: run { target = DefaultColors; return@LaunchedEffect }
         val palette = withContext(Dispatchers.Default) { Palette.from(bmp).generate() }
         target = fromPalette(palette)
     }
@@ -173,8 +170,8 @@ private fun tone(hsl: FloatArray, sat: Float, light: Float, hueShift: Float = 0f
     return Color(ColorUtils.HSLToColor(floatArrayOf(h, max(hsl[1], sat), light)))
 }
 
-private val Frost = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.11f), Color.White.copy(alpha = 0.04f)))
-private val FrostEdge = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.06f)))
+private val Frost = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.068f), Color.White.copy(alpha = 0.042f)))
+private val FrostEdge = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.085f), Color.White.copy(alpha = 0.045f)))
 
 /**
  * The two surfaces of the app. Plain: a frosted card, a faint white sheet that lets the page's glow
@@ -207,8 +204,8 @@ fun AppBackground(modifier: Modifier = Modifier) {
         modifier.fillMaxSize().background(Bg).drawWithCache {
             val w = size.width
             val h = size.height
-            val one = Brush.radialGradient(listOf(c.b1.copy(alpha = 0.42f), Color.Transparent), Offset(w * 0.15f, h * 0.06f), w * 0.78f)
-            val two = Brush.radialGradient(listOf(c.b2.copy(alpha = 0.24f), Color.Transparent), Offset(w * 1.05f, h * 0.56f), w * 0.7f)
+            val one = Brush.radialGradient(listOf(c.b1.copy(alpha = 0.115f), Color.Transparent), Offset(w * 0.15f, h * 0.06f), w * 0.78f)
+            val two = Brush.radialGradient(listOf(c.b2.copy(alpha = 0.065f), Color.Transparent), Offset(w * 1.05f, h * 0.56f), w * 0.7f)
             onDrawBehind {
                 drawRect(one)
                 drawRect(two)
@@ -219,4 +216,4 @@ fun AppBackground(modifier: Modifier = Modifier) {
 
 /** The solid color of the bars that float over content (mini player, TV player bar), with a touch of the current color. */
 @Composable
-fun tintedSurface(): Color = lerp(Color(0xFF17191A), LocalColors.current.b1, 0.08f)
+fun tintedSurface(): Color = lerp(Color(0xFF161E28), LocalColors.current.b1, 0.08f)

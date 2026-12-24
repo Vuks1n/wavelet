@@ -71,6 +71,8 @@ data class NowPlaying(
     val shuffle: Boolean = false,
     val repeat: Boolean = false,
 ) {
+    // Excluded from equality so an unchanged, stuck sample eventually expires.
+    val sampledAt: Long = android.os.SystemClock.elapsedRealtime()
     val hasTrack: Boolean get() = title.isNotEmpty() || ad
 }
 

@@ -1,30 +1,22 @@
-**Beta.** Wavelet is unfinished: expect bugs. Parts of this release have not run on a real device yet
-(marked below). When something doesn't work, send Settings > Player > Copy details.
+![Wavelet](https://raw.githubusercontent.com/Vuks1n/wavelet/v1.0.0/docs/banner.png)
 
-Install the APK on your phone (and TV). It installs over earlier builds and keeps your login.
+**[Download Wavelet.apk](https://github.com/Vuks1n/wavelet/releases/download/v1.0.0/Wavelet.apk)** · [Get LARP RPC](https://github.com/Vuks1n/Larpc/releases/latest) · [Setup guide](https://github.com/Vuks1n/wavelet/blob/v1.0.0/README.md#share-on-discord)
 
-## New in 0.5.0
+Install this stable release over v0.5.0 beta. Keep your existing installation and settings.
 
-- **Play on TV** (not yet run on a device): a phone plays a song and sends its sound to a TV with
-  Wavelet open on the same Wi-Fi. The TV shows the cover, title, artist and progress, and plays it.
-  The TV needs no login. The remote's play/pause, next and previous control the phone; Back on the
-  TV stops it. Works with a VPN on, unless the VPN app blocks local network (LAN) access.
-  The phone needs Android 10 or newer. Open it from Now playing > Play on TV, or Settings > Devices.
+## What changed
 
-## Since 0.4
+- New Wavelet logo, launcher icon, notification icon and TV banner.
+- Album colors, a vinyl feature on Home, fresh cover designs for missing artwork and labeled navigation.
+- Choose a list or grid for your library. Use the new seek bar, TV controls and Discord shortcut from Now playing.
+- Direct playback sync with LARP RPC 1.5.0 or later on Android 8+. This connection works without Android Notification access.
 
-- 0.4.5: when protected audio can't start on a device, the app tells whether Google's certificate
-  server refused the device or the network, and reloads the player when the network changes.
-- 0.4.4: taps on a TV whose player can't play no longer start the music on another device.
-  Slow pages get more time to start.
-- 0.4.3: old WebViews (Android 6 and 7) get the functions Spotify's web player needs. Spotify's
-  player now starts on a 2015 Android TV.
-- 0.4.0 to 0.4.2: new look (black, soft glows, floating pill bars); colors follow the album art,
-  white for black-and-white covers.
+## Share a song on Discord
 
-## Known problems
+1. Install both updates on the same phone. In Wavelet, open **Settings** and turn on **Discord via LARP RPC**.
+2. Tap **Open LARP RPC**. Connect Wavelet if prompted. Play a song and tap **Check playback**.
+3. Choose **Start Wavelet sharing** in LARP RPC. If automatic sharing is already running, return to Wavelet.
 
-- Some old TVs (seen on a 2015 Sony BRAVIA, Android 6) can't play Spotify themselves: Google's
-  server refuses the certificate the web player needs. Use Play on TV from a phone instead.
+This opt-in shares the current title, artist, timing and public track link when available. Pauses, ads and stale playback clear the song. Turn the switch off to disconnect. Discord must be signed in and able to run in the background.
 
-Personal project. Not affiliated with Spotify.
+The UI and playback link were checked with synthetic metadata on Android. Live account playback, Discord profile rendering and casting to a physical TV still depend on your devices and services.
